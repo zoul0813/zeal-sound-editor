@@ -10,6 +10,7 @@ extern zui editor_ui;
 byte video_start(void);
 void video_stop(void);
 void video_next_frame(void);
+byte video_in_vblank(void);
 void video_clip(const zui_rect *area);
 byte video_crop(zui_rect *area);
 

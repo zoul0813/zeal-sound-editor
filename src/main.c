@@ -13,6 +13,7 @@ enum { EDIT, MENU, NUMBER, PATH, DISCARD, OVERWRITE, HELP, PRESETS };
 enum { NEW, OPEN, SAVE, SAVE_AS, EXPORT, QUIT, INSERT, DUPLICATE, REMOVE,
        MOVE_UP, MOVE_DOWN, PLAY, GUIDE };
 enum { WAVE, FROM, TO, FRAMES, FIELD_COUNT };
+enum { INPUT_READY, INPUT_CHANGED, INPUT_NEW };
 
 static const Segment tone[] = {{440, 440, WAVE_SQUARE, 12}};
 static const Segment sweep[] = {{330, 900, WAVE_TRIANGLE, 12}};
@@ -32,6 +33,8 @@ static byte mode, selection, first, field, dirty, pending, preset;
 static byte running = 1, playing, audio_ready;
 static char filename[PATH_MAX], path[PATH_MAX], digits[6];
 static const char *status;
+static byte input_repaint, input_submit;
+static const char *input_error, *shown_input_error;
 static void draw(void);
 static void command(byte action);
 
@@ -373,6 +376,30 @@ static void draw_modal(void) {
     }
 }
 
+static void begin_input(void) {
+    input_error = shown_input_error = 0;
+    input_repaint = INPUT_NEW;
+    input_submit = 0;
+}
+
+static void input_changed(void) {
+    input_error = 0;
+    if (input_repaint == INPUT_READY) input_repaint = INPUT_CHANGED;
+}
+
+static void repaint_input(void) {
+    if (mode == PATH || mode == NUMBER) {
+        if (input_repaint == INPUT_NEW) draw_modal();
+        else if (input_repaint == INPUT_CHANGED) dialog_input(mode == PATH ? path : digits);
+        if (input_error != shown_input_error) {
+            fill(34, 112, 252, 7, PANEL);
+            if (input_error) label(34, 112, input_error, GOLD, PANEL);
+            shown_input_error = input_error;
+        }
+    }
+    input_repaint = INPUT_READY;
+}
+
 static void return_to_editor(const char *message) {
     status = message;
     mode = EDIT;
@@ -428,7 +455,7 @@ static void path_begin(byte action) {
         } else strcpy(path, "effect.h");
     } else if (filename[0]) strcpy(path, filename);
     else strcpy(path, "effect.zsf");
-    draw_modal();
+    begin_input();
 }
 
 static void file_write(byte overwrite) {
@@ -452,7 +479,7 @@ static void path_accept(void) {
         }
         return_to_editor(error);
     } else if (!file_suffix(path, pending == EXPORT ? ".h" : ".zsf")) {
-        label(34, 112, "Check file extension", GOLD, PANEL);
+        input_error = "Check file extension";
     } else if (!stat(path, &info)) {
         mode = OVERWRITE;
         draw_modal();
@@ -488,7 +515,7 @@ static void edit_cell(void) {
     }
     effect_number(digits, field == FROM ? s->from_hz : field == TO ? s->to_hz : s->frames);
     mode = NUMBER;
-    draw_modal();
+    begin_input();
 }
 
 static void accept_number(void) {
@@ -497,7 +524,7 @@ static void accept_number(void) {
     Segment *s = &effect.segments[selection];
     for (const char *p = digits; *p; ++p) value = value * 10 + (*p - '0');
     if (!digits[0] || value > limit || (!value && field == FRAMES)) {
-        label(34, 112, "Value out of range", GOLD, PANEL);
+        input_error = "Value out of range";
         return;
     }
     if (field == FROM) s->from_hz = (word)value;
@@ -568,14 +595,16 @@ static void handle_modal(byte key) {
     if (key == KB_ESC) { return_to_editor(0); return; }
     switch (mode) {
     case NUMBER:
-        if (accept) accept_number();
+        if (input_submit) return;
+        if (accept) input_submit = 1;
         else if (key == KB_DELETE || key == '\b' || (key >= '0' && key <= '9')) {
-            if (text_key(digits, sizeof digits, key)) draw_modal();
+            if (text_key(digits, sizeof digits, key)) input_changed();
         }
         break;
     case PATH:
-        if (accept) path_accept();
-        else if (text_key(path, sizeof path, key)) draw_modal();
+        if (input_submit) return;
+        if (accept) input_submit = 1;
+        else if (text_key(path, sizeof path, key)) input_changed();
         break;
     case DISCARD:
     case OVERWRITE:
@@ -643,36 +672,60 @@ static byte normalized_key(byte key) {
     return key;
 }
 
-static void poll_keyboard(void) {
-    static byte released, shift, last, modal_changed, idle;
-    byte keys[16];
-    word count = sizeof keys;
-    if (read(DEV_STDIN, keys, &count)) { running = 0; return; }
-    if (!count && idle < 255) ++idle;
-    for (word i = 0; i < count && running; ++i) {
-        byte key = normalized_key(keys[i]);
-        if (key == KB_RELEASED) { released = 1; continue; }
-        if (key == KB_LEFT_SHIFT || key == KB_RIGHT_SHIFT) shift = !released;
-        else if (released) {
-            if (key == last) last = 0;
-        } else {
-            byte repeats = (key >= KB_UP_ARROW && key <= KB_RIGHT_ARROW) ||
-                           ((mode == PATH || mode == NUMBER) && (key == '\b' || (key >= 32 && key <= 126)));
-            if (key != last || idle == 255 || (repeats && !modal_changed)) {
-                byte previous_mode = mode;
-                byte typed = key;
-                if (mode == PATH && shift) {
-                    if (key >= 'a' && key <= 'z') typed = key - 'a' + 'A';
-                    if (key == ';') typed = ':';
-                    if (key == '-') typed = '_';
-                }
-                handle_key(typed);
-                modal_changed = mode != previous_mode;
-            }
-            last = key;
-            idle = 0;
-        }
+static void keyboard_event(byte raw) {
+    static byte released, down[256];
+    byte identity, key, repeat;
+    if (raw == KB_RELEASED) { released = 1; return; }
+
+    /* Keep release tracking independent of the current dialog and its key mapping. */
+    identity = raw;
+    if (raw == KB_NUMPAD_ENTER) identity = '\n';
+    if (raw == KB_NUMPAD_DOT) identity = KB_DELETE;
+    if (released) {
+        down[identity] = 0;
         released = 0;
+        return;
+    }
+
+    key = normalized_key(raw);
+    repeat = (mode == PATH || mode == NUMBER) ? key == '\b' :
+             (key >= KB_UP_ARROW && key <= KB_RIGHT_ARROW);
+    if (down[identity] && !repeat) return;
+    down[identity] = 1;
+    if (mode == PATH && (down[KB_LEFT_SHIFT] || down[KB_RIGHT_SHIFT])) {
+        if (key >= 'a' && key <= 'z') key -= 'a' - 'A';
+        else if (key == ';') key = ':';
+        else if (key == '-') key = '_';
+    }
+    handle_key(key);
+}
+
+static void poll_keyboard(void) {
+    static byte keys[64];
+    static byte quiet_frames, previous_blank;
+    byte received = 0;
+    word count;
+    /* Drain the raw queue before painting. Allow room for release markers as well as keys. */
+    do {
+        count = sizeof keys;
+        if (read(DEV_STDIN, keys, &count)) { running = 0; return; }
+        if (count) received = 1;
+        for (word i = 0; i < count && running; ++i) keyboard_event(keys[i]);
+    } while (count && running);
+    if (!running || (mode != PATH && mode != NUMBER)) return;
+    if (input_repaint != INPUT_READY || input_submit || input_error != shown_input_error) {
+        byte blank = video_in_vblank();
+        /* Keep polling through a quiet video frame so a PS/2 burst can finish. */
+        if (received) quiet_frames = 0;
+        else if (blank && !previous_blank) ++quiet_frames;
+        previous_blank = blank;
+        if (quiet_frames < 2) return;
+        if (input_submit) {
+            input_submit = 0;
+            if (mode == PATH) path_accept();
+            else accept_number();
+        }
+        repaint_input();
     }
 }
 

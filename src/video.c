@@ -94,3 +94,7 @@ void video_next_frame(void) {
     gfx_wait_end_vblank(&gfx);
     gfx_wait_vblank(&gfx);
 }
+
+byte video_in_vblank(void) {
+    return (zvb_ctrl_status & (1u << ZVB_CTRL_STATUS_VBLANK_BIT)) != 0;
+}

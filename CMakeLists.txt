@@ -20,3 +20,13 @@ if(ZUI_Forms_FOUND)
 endif()
 target_link_libraries(zsefx PRIVATE ZUI::Core ZUI::SuiteTheme zgdk zvb_sound zvb_gfx)
 zos_add_outputs(zsefx)
+
+add_custom_target(zsefx_examples
+    COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        "${CMAKE_CURRENT_SOURCE_DIR}/examples/jump.zsf"
+        "${CMAKE_CURRENT_SOURCE_DIR}/examples/fire.zsf"
+        "${CMAKE_CURRENT_SOURCE_DIR}/examples/engine.zsf"
+        "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}"
+    VERBATIM)
+add_dependencies(zsefx zsefx_examples)

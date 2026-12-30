@@ -34,6 +34,16 @@ To open a file at launch, pass its path to the executable in ZShell.
 
 Paths retain the filename's case. With a ZUI SDK that provides the Forms component, the sound editor uses the library's shared Open and Save path dialogs.
 
+## Example effects
+
+The build copies these files from [`examples/`](examples/) to `bin/` alongside `zsefx.bin`. Copy them to your Zeal disk, then use **File → Open** or launch `./zsefx.bin jump.zsf` from the directory containing both files. Press **Space** to preview it.
+
+| Effect | Segments | What it demonstrates |
+| --- | ---: | --- |
+| [Platformer jump](examples/jump.zsf) | 3 | A rising square-wave sweep with a short triangle tail. |
+| [Arcade fire](examples/fire.zsf) | 4 | A descending noise burst with a brief square-wave punch. |
+| [Car engine (advanced)](examples/engine.zsf) | 17 | A starter, uneven idle, two upshifts, and coast-down. This one-shot uses the SFX voice for about two seconds, depending on the frame cadence. |
+
 ## Edit an effect
 
 The editor opens on a one-segment tone. Choose **New from preset** for a tone, sweep, or three-segment impact. Equal start and end frequencies give a steady tone. Different frequencies give a linear sweep. Chain up to 64 segments with different waveforms, pitches, and durations.

@@ -11,7 +11,7 @@ zde --no-tty deps install zos zvb coreutils zgdk zui
 zde --no-tty cmake
 ```
 
-If your catalog does not provide ZUI, use a sibling `zeal-ui-lib` checkout. `UI-PIN` records a verified ZUI revision. With the other SDKs installed, run this from the parent directory containing both checkouts so ZDE can see them.
+If your catalog does not provide ZUI, use a sibling `zeal-ui-lib` checkout. With the other SDKs installed, run this from the parent directory containing both checkouts so ZDE can see them.
 
 ```sh
 zde --no-tty exec sh -ec '

@@ -1,3 +1,0 @@
-[submodule "deps/zeal-ui-lib"]
-	path = deps/zeal-ui-lib
-	url = ../zeal-ui-lib.git

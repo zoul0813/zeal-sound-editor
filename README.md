@@ -4,19 +4,27 @@ Design Zeal Game Dev Kit (ZGDK) sound effects on the Zeal 8-bit Computer. The ed
 
 ## Build and run
 
-With the Zeal Dev Environment, install the Zeal OS SDK, VideoBoard SDK, coreutils and ZGDK. The ZGDK library must include the sweep sequencer and hardware-only sound initialization. Initialize the pinned Zeal UI submodule from the editor checkout, then build from that same directory.
+Use a ZDE Software Collection that provides ZUI, and run these commands from the editor checkout. The ZGDK library must include the sweep sequencer and hardware-only sound initialization.
 
 ```sh
-git submodule update --init
-zde --no-tty deps install zos zvb coreutils zgdk
+zde --no-tty deps install zos zvb coreutils zgdk zui
 zde --no-tty cmake
 ```
 
-A fresh clone with `git clone --recurse-submodules` initializes Zeal UI as well. If ZDE already has a ZUI SDK installed, the editor uses that SDK. The submodule revision is recorded in `UI-PIN`.
+If your catalog does not provide ZUI, use a sibling `zeal-ui-lib` checkout. `UI-PIN` records a verified ZUI revision. With the other SDKs installed, run this from the parent directory containing both checkouts so ZDE can see them.
 
-If you previously configured the editor from its parent directory, run `zde --no-tty cmake build/standalone` once to start with a build directory for the standalone mount. Keep using that directory for subsequent builds.
+```sh
+zde --no-tty exec sh -ec '
+    cmake -S zeal-ui-lib -B zeal-ui-lib/build/for-sound-editor
+    cmake --build zeal-ui-lib/build/for-sound-editor --target zui_sdk
+    export ZUI_PATH="$PWD/zeal-ui-lib/build/for-sound-editor/sdk"
+    build_dir=$(mktemp -d /tmp/zsefx-build.XXXXXX)
+    cmake -S zeal-sound-editor -B "$build_dir"
+    cmake --build "$build_dir"
+'
+```
 
-Copy `bin/zsefx.bin` to a writable Zeal disk and launch it from ZShell using the disk path, for example `T:/zsefx.bin`. Change to a writable drive first to save using relative paths. To build outside ZDE, configure with SDCC and GNU objcopy on `PATH` and set `ZOS_PATH`, `ZVB_SDK_PATH`, `ZGDK_PATH` and `COREUTILS_PATH` to the installed SDK roots. Set `ZUI_PATH` too if you want to use an installed ZUI SDK.
+Copy `bin/zsefx.bin` to a writable Zeal disk and launch it from ZShell using the disk path, for example `T:/zsefx.bin`. Change to a writable drive first to save using relative paths. To build outside ZDE, configure with SDCC and GNU objcopy on `PATH` and set `ZOS_PATH`, `ZVB_SDK_PATH`, `ZGDK_PATH`, `COREUTILS_PATH` and `ZUI_PATH` to the installed SDK roots.
 
 ## Edit an effect
 

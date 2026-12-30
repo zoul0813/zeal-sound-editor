@@ -14,13 +14,35 @@ zui editor_ui;
 static gfx_context gfx;
 static word original[256];
 static byte row[320], solid[320];
+static zui_rect clip;
 
-static void write_row(void *target, word x, word y, const byte *pixels, word width) {
+void video_clip(const zui_rect *area) {
+    if (area) clip = *area;
+    else clip.w = 0;
+}
+
+byte video_crop(zui_rect *area) {
+    int16_t right, bottom, clip_right, clip_bottom;
+    if (!clip.w) return area->w && area->h;
+    right = area->x + area->w;
+    bottom = area->y + area->h;
+    clip_right = clip.x + clip.w;
+    clip_bottom = clip.y + clip.h;
+    if (area->x < clip.x) area->x = clip.x;
+    if (area->y < clip.y) area->y = clip.y;
+    if (right > clip_right) right = clip_right;
+    if (bottom > clip_bottom) bottom = clip_bottom;
+    if (right <= area->x || bottom <= area->y) return 0;
+    area->w = right - area->x;
+    area->h = bottom - area->y;
+    return 1;
+}
+
+static void bitmap_row(word x, word y, const byte *pixels, word width) {
     word address = y * 320u + x;
     word offset = address & (PAGE_BYTES - 1);
     word first = PAGE_BYTES - offset;
     byte page = BITMAP_PAGE + (address >> 14);
-    (void)target;
     if (first < width) {
         window_copy(page++, offset, (void *)pixels, first, 1);
         pixels += first;
@@ -30,9 +52,18 @@ static void write_row(void *target, word x, word y, const byte *pixels, word wid
     window_copy(page, offset, (void *)pixels, width, 1);
 }
 
+static void write_row(void *target, word x, word y, const byte *pixels, word width) {
+    zui_rect area = {x, y, width, 1};
+    (void)target;
+    if (video_crop(&area)) bitmap_row(area.x, y, pixels + ((word)area.x - x), area.w);
+}
+
 static void fill(void *target, word x, word y, word w, word h, byte color) {
-    memset(solid, color, w);
-    while (h--) write_row(target, x, y++, solid, w);
+    zui_rect area = {x, y, w, h};
+    (void)target;
+    if (!video_crop(&area)) return;
+    memset(solid, color, area.w);
+    for (word i = 0; i < area.h; ++i) bitmap_row(area.x, area.y + i, solid, area.w);
 }
 
 static const zui_renderer renderer = {fill, write_row, 0};

@@ -32,7 +32,6 @@ static byte mode, selection, first, field, dirty, pending, preset;
 static byte running = 1, playing, audio_ready;
 static char filename[PATH_MAX], path[PATH_MAX], digits[6];
 static const char *status;
-static byte menu_tab, menu_row;
 static void draw(void);
 static void command(byte action);
 
@@ -71,6 +70,7 @@ static byte pitch_y(word hz, word peak) {
 
 static byte plot_top[PLOT_W], plot_bottom[PLOT_W], plot_ink[PLOT_W];
 static byte plot_row[PLOT_W];
+static word plot_total, plot_peak, highlight_x, highlight_width;
 
 static void plot_column(word x, byte a, byte b, byte ink) {
     if (plot_ink[x] == GOLD && ink != GOLD) return;
@@ -99,39 +99,57 @@ static void plot_segment(word x, word end, byte y0, byte y1, byte ink) {
     }
 }
 
-static void timeline(void) {
-    word total = 0, peak = 1, elapsed = 0, x = 0;
-    fill(6, 15, 308, 64, PANEL);
-    label(10, 18, "PITCH / FRAMES", MINT, PANEL);
+static void prepare_timeline(void) {
+    word elapsed = 0, x = 0;
+    plot_total = 0;
+    plot_peak = 1;
     for (byte i = 0; i < effect.count; ++i) {
         const Segment *s = &effect.segments[i];
-        total += s->frames;
-        if (s->from_hz > peak) peak = s->from_hz;
-        if (s->to_hz > peak) peak = s->to_hz;
+        plot_total += s->frames;
+        if (s->from_hz > plot_peak) plot_peak = s->from_hz;
+        if (s->to_hz > plot_peak) plot_peak = s->to_hz;
     }
-    number(171, 18, peak, WHITE, PANEL);
-    label(205, 18, "HZ MAX", WHITE, PANEL);
-    number(256, 18, total, WHITE, PANEL);
-    label(290, 18, "FR", WHITE, PANEL);
     memset(plot_ink, 0, sizeof plot_ink);
     for (byte i = 0; i < effect.count; ++i) {
-        const Segment *s = &effect.segments[i];
         word end;
+        const Segment *s = &effect.segments[i];
         elapsed += s->frames;
-        end = (word)((uint32_t)elapsed * PLOT_W / total);
-        plot_segment(x, end, pitch_y(s->from_hz, peak), pitch_y(s->to_hz, peak),
+        end = (word)((uint32_t)elapsed * PLOT_W / plot_total);
+        plot_segment(x, end, pitch_y(s->from_hz, plot_peak), pitch_y(s->to_hz, plot_peak),
                      i == selection ? GOLD : MINT);
-        if (i == selection)
-            fill(PLOT_X + (x < PLOT_W ? x : PLOT_W - 1), 75, end > x ? end - x : 1, 1, GOLD);
+        if (i == selection) {
+            highlight_x = PLOT_X + (x < PLOT_W ? x : PLOT_W - 1);
+            highlight_width = end > x ? end - x : 1;
+        }
         x = end;
     }
-    for (byte y = PLOT_Y; y < PLOT_Y + PLOT_H; ++y) {
+}
+
+static void draw_timeline(void) {
+    zui_rect plot = {PLOT_X, PLOT_Y, PLOT_W, PLOT_H};
+    word start_col, end_col;
+    fill(6, 15, 308, 64, PANEL);
+    label(10, 18, "PITCH / FRAMES", MINT, PANEL);
+    number(171, 18, plot_peak, WHITE, PANEL);
+    label(205, 18, "HZ MAX", WHITE, PANEL);
+    number(256, 18, plot_total, WHITE, PANEL);
+    label(290, 18, "FR", WHITE, PANEL);
+    fill(highlight_x, 75, highlight_width, 1, GOLD);
+    if (!video_crop(&plot)) return;
+    start_col = plot.x - PLOT_X;
+    end_col = start_col + plot.w;
+    for (byte y = plot.y; y < plot.y + plot.h; ++y) {
         byte paper = (y - PLOT_Y) % 12 == 0 ? EDGE : PANEL;
-        for (word col = 0; col < PLOT_W; ++col)
+        for (word col = start_col; col < end_col; ++col)
             plot_row[col] = plot_ink[col] && y >= plot_top[col] && y <= plot_bottom[col] ?
                            plot_ink[col] : paper;
-        editor_ui.renderer->write(editor_ui.target, PLOT_X, y, plot_row, PLOT_W);
+        editor_ui.renderer->write(editor_ui.target, plot.x, y, plot_row + start_col, plot.w);
     }
+}
+
+static void timeline(void) {
+    prepare_timeline();
+    draw_timeline();
 }
 
 static const word columns[] = {43, 130, 194, 259};
@@ -158,10 +176,15 @@ static void table(void) {
     if (first + TABLE_ROWS < effect.count) label(299, 162, "V", GOLD, PANEL);
 }
 
+#ifdef ZSEFX_ZUI_DROPDOWN
+static const zui_dropdown_tab tabs[] = {
+#else
 static const struct {
-    const char *name;
-    byte x, width, first, count;
+    const char *label;
+    word x;
+    byte width, first, count;
 } tabs[] = {
+#endif
     {"FILE", 48, 36, 0, 6}, {"SEGMENT", 94, 54, 6, 5}, {"PREVIEW", 158, 54, 11, 1},
     {"HELP", 222, 36, 12, 1}
 };
@@ -175,23 +198,119 @@ static const char *const shortcuts[] = {
 
 #define TAB_COUNT (sizeof tabs / sizeof tabs[0])
 
-static void draw_tabs(void) {
-    const zui_rect *header = &editor_ui.layout->header;
-    for (byte i = 0; i < TAB_COUNT; ++i) {
-        zui_rect area = {tabs[i].x, header->y, tabs[i].width, header->h};
-        zui_menu_tab(&editor_ui, area, tabs[i].name, mode == MENU && i == menu_tab);
-    }
+static void restore_menu(const zui_rect *area) {
+    video_clip(area);
+    zui_fill(&editor_ui, *area, BG);
+    draw_timeline();
+    table();
+    video_clip(0);
 }
 
-static void draw_menu(void) {
-    zui_rect area;
-    draw_tabs();
-    for (byte row = 0; row < tabs[menu_tab].count; ++row) {
-        byte item = tabs[menu_tab].first + row;
-        zui_menu_rect(&editor_ui, &area, tabs[menu_tab].x, 156, row, 1);
-        zui_menu_row(&editor_ui, area, menu_labels[item], shortcuts[item], 0, row == menu_row);
+#ifdef ZSEFX_ZUI_DROPDOWN
+static zui_dropdown dropdown;
+
+static void menu_item(byte index, zui_dropdown_item *item) {
+    item->label = menu_labels[index];
+    item->shortcut = shortcuts[index];
+    item->command = index;
+    item->checked = 0;
+}
+
+static const zui_dropdown_bar menu = {
+    &editor_ui, tabs, menu_item, restore_menu, TAB_COUNT, 156
+};
+
+static void draw_tabs(void) {
+    zui_dropdown_tabs(&menu);
+}
+
+static void open_menu(void) {
+    zui_dropdown_open(&menu, &dropdown, 0);
+}
+
+static void handle_menu(byte key) {
+    byte nav, result;
+    switch (key) {
+    case KB_LEFT_ARROW: nav = ZUI_MENU_LEFT; break;
+    case KB_RIGHT_ARROW: nav = ZUI_MENU_RIGHT; break;
+    case KB_UP_ARROW: nav = ZUI_MENU_UP; break;
+    case KB_DOWN_ARROW: nav = ZUI_MENU_DOWN; break;
+    case '\n': nav = ZUI_MENU_ACCEPT; break;
+    case KB_ESC: case KB_F10: nav = ZUI_MENU_CANCEL; break;
+    default: return;
+    }
+    result = zui_dropdown_key(&menu, &dropdown, nav);
+    if (result == ZUI_MENU_OPEN) return;
+    mode = EDIT;
+    if (result != ZUI_MENU_CLOSED) command(result);
+}
+#else
+/* Released SDKs without the dropdown controller still provide the menu primitives. */
+static byte menu_tab, menu_row;
+static zui_rect menu_area;
+
+static void draw_tab(byte tab, byte active) {
+    const zui_rect *header = &editor_ui.layout->header;
+    zui_rect area = {tabs[tab].x, header->y, tabs[tab].width, header->h};
+    zui_menu_tab(&editor_ui, area, tabs[tab].label, active);
+}
+
+static void draw_tabs(void) {
+    for (byte i = 0; i < TAB_COUNT; ++i) draw_tab(i, 0);
+}
+
+static void draw_menu_row(byte row) {
+    byte item = tabs[menu_tab].first + row;
+    zui_rect area = {menu_area.x, menu_area.y + row * ZUI_MENU_ROW_HEIGHT,
+                     menu_area.w, ZUI_MENU_ROW_HEIGHT};
+    zui_menu_row(&editor_ui, area, menu_labels[item], shortcuts[item], 0, row == menu_row);
+}
+
+static void show_menu(byte tab) {
+    menu_tab = tab;
+    menu_row = 0;
+    zui_menu_rect(&editor_ui, &menu_area, tabs[tab].x, 156, 0, tabs[tab].count);
+    draw_tab(tab, 1);
+    for (byte i = 0; i < tabs[tab].count; ++i) draw_menu_row(i);
+}
+
+static void open_menu(void) {
+    show_menu(0);
+}
+
+static void close_menu(void) {
+    draw_tab(menu_tab, 0);
+    restore_menu(&menu_area);
+}
+
+static void handle_menu(byte key) {
+    byte row = menu_row, last = tabs[menu_tab].count - 1;
+    switch (key) {
+    case KB_LEFT_ARROW:
+        close_menu();
+        show_menu(menu_tab ? menu_tab - 1 : TAB_COUNT - 1);
+        return;
+    case KB_RIGHT_ARROW:
+        close_menu();
+        show_menu((menu_tab + 1) % TAB_COUNT);
+        return;
+    case KB_UP_ARROW: menu_row = row ? row - 1 : last; break;
+    case KB_DOWN_ARROW: menu_row = row == last ? 0 : row + 1; break;
+    case '\n':
+    case KB_ESC:
+    case KB_F10:
+        close_menu();
+        mode = EDIT;
+        if (key == '\n') command(tabs[menu_tab].first + row);
+        return;
+    default: return;
+    }
+    if (row != menu_row) {
+        draw_menu_row(row);
+        draw_menu_row(menu_row);
     }
 }
+#endif
 
 static void draw(void) {
     fill(0, 0, 320, 200, BG);
@@ -480,37 +599,6 @@ static void handle_modal(byte key) {
     }
 }
 
-static void handle_menu(byte key) {
-    byte last = tabs[menu_tab].count - 1;
-    switch (key) {
-    case KB_LEFT_ARROW:
-        menu_tab = menu_tab ? menu_tab - 1 : TAB_COUNT - 1;
-        break;
-    case KB_RIGHT_ARROW:
-        menu_tab = (menu_tab + 1) % TAB_COUNT;
-        break;
-    case KB_UP_ARROW:
-        menu_row = menu_row ? menu_row - 1 : last;
-        draw_menu();
-        return;
-    case KB_DOWN_ARROW:
-        menu_row = menu_row == last ? 0 : menu_row + 1;
-        draw_menu();
-        return;
-    case '\n':
-        return_to_editor(0);
-        command(tabs[menu_tab].first + menu_row);
-        return;
-    case KB_ESC: case KB_F10:
-        return_to_editor(0);
-        return;
-    default: return;
-    }
-    menu_row = 0;
-    draw();
-    draw_menu();
-}
-
 static void handle_key(byte key) {
     static const byte actions[] = {'n', 'o', KB_F2, 's', 'x', 'q', 'a', 'd', KB_DELETE,
                                    '[', ']', ' ', KB_F1};
@@ -526,8 +614,7 @@ static void handle_key(byte key) {
     switch (key) {
     case KB_F10:
         mode = MENU;
-        menu_tab = menu_row = 0;
-        draw_menu();
+        open_menu();
         return;
     case '\n': edit_cell(); return;
     case KB_UP_ARROW: if (selection) select_row(selection - 1); break;

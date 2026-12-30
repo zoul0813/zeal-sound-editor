@@ -7,6 +7,9 @@
 #include <zos_vfs.h>
 #include <zgdk/sound/sfx.h>
 #include <zgdk/sound/sounds.h>
+#ifdef ZSEFX_ZUI_FORMS
+#include "zeal_ui_form.h"
+#endif
 
 enum { TABLE_ROWS = 7, PLOT_X = 9, PLOT_W = 302, PLOT_Y = 34, PLOT_H = 39 };
 enum { EDIT, MENU, NUMBER, PATH, DISCARD, OVERWRITE, HELP, PRESETS };
@@ -34,7 +37,12 @@ static byte running = 1, playing, audio_ready;
 static char filename[PATH_MAX], path[PATH_MAX], digits[6];
 static const char *status;
 static byte input_repaint, input_submit;
+static byte path_shift, caps_lock;
 static const char *input_error, *shown_input_error;
+#ifdef ZSEFX_ZUI_FORMS
+static zui_text_dialog input_dialog;
+static zui_form_state form_state;
+#endif
 static void draw(void);
 static void command(byte action);
 
@@ -331,25 +339,36 @@ static void dialog(const char *title) {
     zui_dialog(&editor_ui, area, title);
 }
 
-static void dialog_input(const char *text) {
+static void dialog_input(void) {
+#ifdef ZSEFX_ZUI_FORMS
+    zui_form_draw_field(&editor_ui, &input_dialog.form, &form_state, 0);
+#else
     zui_rect area = {33, 95, 254, 13};
-    zui_field(&editor_ui, area, text, 40, 1);
+    zui_field(&editor_ui, area, mode == PATH ? path : digits, 40, 1);
+#endif
 }
 
 static void draw_modal(void) {
     switch (mode) {
+#ifdef ZSEFX_ZUI_FORMS
+    case NUMBER:
+    case PATH:
+        zui_form_draw(&editor_ui, &input_dialog.form, &form_state);
+        break;
+#else
     case NUMBER:
         dialog(field == FRAMES ? "Duration in frames" : "Frequency in Hz");
         label(34, 80, field == FRAMES ? "1 to 255 frames" : "0 to 22045 Hz", MINT, PANEL);
-        dialog_input(digits);
+        dialog_input();
         label(34, 125, "ENTER APPLY   ESC CANCEL   DEL CLEAR", WHITE, PANEL);
         break;
     case PATH:
         dialog(pending == OPEN ? "Open effect" : pending == EXPORT ? "Export ZGDK header" : "Save effect");
         label(34, 80, pending == EXPORT ? "Destination .h path" : "Effect .zsf path", MINT, PANEL);
-        dialog_input(path);
+        dialog_input();
         label(34, 125, "ENTER OK   ESC CANCEL   DEL CLEAR", WHITE, PANEL);
         break;
+#endif
     case DISCARD:
     case OVERWRITE:
         dialog(mode == DISCARD ? "Discard unsaved changes?" : "Overwrite existing file?");
@@ -377,9 +396,27 @@ static void draw_modal(void) {
 }
 
 static void begin_input(void) {
+#ifdef ZSEFX_ZUI_FORMS
+    zui_rect area = {22, 54, 276, 94};
+    memset(&form_state, 0, sizeof form_state);
+    if (mode == PATH) {
+        zui_path_dialog_init(&input_dialog, &area, pending != OPEN,
+                             pending == EXPORT ? "Destination .h path" : "Effect .zsf path",
+                             path, sizeof path);
+        input_dialog.form.title = pending == OPEN ? "Open effect" :
+                                  pending == EXPORT ? "Export ZGDK header" : "Save effect";
+    } else {
+        zui_text_dialog_init(&input_dialog, &area,
+                             field == FRAMES ? "Duration in frames" : "Frequency in Hz",
+                             field == FRAMES ? "1 to 255 frames" : "0 to 22045 Hz",
+                             digits, sizeof digits);
+        input_dialog.form.hint = "ENTER APPLY   ESC CANCEL   DEL CLEAR";
+    }
+#endif
     input_error = shown_input_error = 0;
     input_repaint = INPUT_NEW;
     input_submit = 0;
+    path_shift = 0;
 }
 
 static void input_changed(void) {
@@ -390,7 +427,7 @@ static void input_changed(void) {
 static void repaint_input(void) {
     if (mode == PATH || mode == NUMBER) {
         if (input_repaint == INPUT_NEW) draw_modal();
-        else if (input_repaint == INPUT_CHANGED) dialog_input(mode == PATH ? path : digits);
+        else if (input_repaint == INPUT_CHANGED) dialog_input();
         if (input_error != shown_input_error) {
             fill(34, 112, 252, 7, PANEL);
             if (input_error) label(34, 112, input_error, GOLD, PANEL);
@@ -468,16 +505,20 @@ static void file_write(byte overwrite) {
     return_to_editor(error ? error : pending == EXPORT ? "ZGDK header exported" : "Effect saved");
 }
 
+static const char *open_effect(const char *name) {
+    const char *error = file_load(name, &effect);
+    if (!error) {
+        strcpy(filename, name);
+        selection = first = field = dirty = 0;
+    }
+    return error;
+}
+
 static void path_accept(void) {
     zos_stat_t info;
-    const char *error;
     if (pending == OPEN) {
-        error = file_load(path, &effect);
-        if (!error) {
-            strcpy(filename, path);
-            selection = first = field = dirty = 0;
-        }
-        return_to_editor(error);
+        input_error = open_effect(path);
+        if (!input_error) return_to_editor(0);
     } else if (!file_suffix(path, pending == EXPORT ? ".h" : ".zsf")) {
         input_error = "Check file extension";
     } else if (!stat(path, &info)) {
@@ -579,7 +620,14 @@ static void command(byte action) {
     return_to_editor(message);
 }
 
-static byte text_key(char *text, word capacity, byte key) {
+static byte input_key(byte key) {
+#ifdef ZSEFX_ZUI_FORMS
+    byte action = key == KB_DELETE ? ZUI_FORM_CLEAR :
+                  key == '\b' ? ZUI_FORM_BACKSPACE : ZUI_FORM_TYPE;
+    return zui_form_key(&input_dialog.form, &form_state, action, key) == ZUI_FORM_FIELD_CHANGED;
+#else
+    char *text = mode == PATH ? path : digits;
+    word capacity = mode == PATH ? sizeof path : sizeof digits;
     size_t len = strlen(text);
     if (key == KB_DELETE) text[0] = 0;
     else if (key == '\b' && len) text[len - 1] = 0;
@@ -588,6 +636,7 @@ static byte text_key(char *text, word capacity, byte key) {
         text[len + 1] = 0;
     } else return 0;
     return 1;
+#endif
 }
 
 static void handle_modal(byte key) {
@@ -598,13 +647,13 @@ static void handle_modal(byte key) {
         if (input_submit) return;
         if (accept) input_submit = 1;
         else if (key == KB_DELETE || key == '\b' || (key >= '0' && key <= '9')) {
-            if (text_key(digits, sizeof digits, key)) input_changed();
+            if (input_key(key)) input_changed();
         }
         break;
     case PATH:
         if (input_submit) return;
         if (accept) input_submit = 1;
-        else if (text_key(path, sizeof path, key)) input_changed();
+        else if (input_key(key)) input_changed();
         break;
     case DISCARD:
     case OVERWRITE:
@@ -676,6 +725,13 @@ static void keyboard_event(byte raw) {
     static byte released, down[256];
     byte identity, key, repeat;
     if (raw == KB_RELEASED) { released = 1; return; }
+    if (raw == KB_LEFT_SHIFT || raw == KB_RIGHT_SHIFT) {
+        byte mask = raw == KB_LEFT_SHIFT ? 1 : 2;
+        if (released) path_shift &= ~mask;
+        else if (mode == PATH) path_shift |= mask;
+        released = 0;
+        return;
+    }
 
     /* Keep release tracking independent of the current dialog and its key mapping. */
     identity = raw;
@@ -692,10 +748,14 @@ static void keyboard_event(byte raw) {
              (key >= KB_UP_ARROW && key <= KB_RIGHT_ARROW);
     if (down[identity] && !repeat) return;
     down[identity] = 1;
-    if (mode == PATH && (down[KB_LEFT_SHIFT] || down[KB_RIGHT_SHIFT])) {
-        if (key >= 'a' && key <= 'z') key -= 'a' - 'A';
-        else if (key == ';') key = ':';
-        else if (key == '-') key = '_';
+    if (key == KB_CAPS_LOCK) {
+        caps_lock ^= 1;
+        return;
+    }
+    if (mode == PATH) {
+        if (key >= 'a' && key <= 'z' && (!!path_shift != caps_lock)) key -= 'a' - 'A';
+        if (path_shift && key == ';') key = ':';
+        if (path_shift && key == '-') key = '_';
     }
     handle_key(key);
 }
@@ -729,7 +789,7 @@ static void poll_keyboard(void) {
     }
 }
 
-int main(void) {
+int main(int argc, char **argv) {
     if (ioctl(DEV_STDIN, KB_CMD_SET_MODE, (void *)(KB_MODE_RAW | KB_READ_NON_BLOCK))) return 1;
     if (!video_start()) {
         ioctl(DEV_STDIN, KB_CMD_SET_MODE, (void *)KB_MODE_COOKED);
@@ -738,6 +798,11 @@ int main(void) {
     audio_ready = sound_init_hardware() == 0;
     if (audio_ready) sfx_init(VOICE3, VOL_75);
     load_preset();
+    /* Zeal OS passes user arguments starting at argv[0]. */
+    if (argc && argv && argv[0] && argv[0][0]) {
+        if (strlen(argv[0]) >= sizeof filename) status = "Effect path is too long";
+        else status = open_effect(argv[0]);
+    }
     draw();
     while (running) {
         if (playing) {

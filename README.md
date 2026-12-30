@@ -26,6 +26,14 @@ zde --no-tty exec sh -ec '
 
 Copy `bin/zsefx.bin` to a writable Zeal disk and launch it from ZShell using the disk path, for example `T:/zsefx.bin`. Change to a writable drive first to save using relative paths. To build outside ZDE, configure with SDCC and GNU objcopy on `PATH` and set `ZOS_PATH`, `ZVB_SDK_PATH`, `ZGDK_PATH`, `COREUTILS_PATH` and `ZUI_PATH` to the installed SDK roots.
 
+To open a file at launch, pass its path to the executable in ZShell.
+
+```sh
+./zsefx.bin effect.zsf
+```
+
+Paths retain the filename's case. With a ZUI SDK that provides the Forms component, the sound editor uses the library's shared Open and Save path dialogs.
+
 ## Edit an effect
 
 The editor opens on a one-segment tone. Choose **New from preset** for a tone, sweep, or three-segment impact. Equal start and end frequencies give a steady tone. Different frequencies give a linear sweep. Chain up to 64 segments with different waveforms, pitches, and durations.

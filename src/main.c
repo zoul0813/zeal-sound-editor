@@ -11,7 +11,7 @@
 #include "zeal_ui_form.h"
 #endif
 
-enum { TABLE_ROWS = 7, PLOT_X = 9, PLOT_W = 302, PLOT_Y = 34, PLOT_H = 39 };
+enum { TABLE_ROWS = 7, PLOT_X = 9, PLOT_W = 302, PLOT_Y = 34, PLOT_H = 39, TIMELINE_BOTTOM = 79 };
 enum { EDIT, MENU, NUMBER, PATH, DISCARD, OVERWRITE, HELP, PRESETS };
 enum { NEW, OPEN, SAVE, SAVE_AS, EXPORT, QUIT, INSERT, DUPLICATE, REMOVE,
        MOVE_UP, MOVE_DOWN, PLAY, GUIDE };
@@ -36,6 +36,7 @@ static byte mode, selection, first, field, dirty, pending, preset;
 static byte running = 1, playing, audio_ready;
 static char filename[PATH_MAX], path[PATH_MAX], digits[6];
 static const char *status;
+static const zui_rect dialog_area = {22, 54, 276, 94};
 static byte input_repaint, input_submit;
 static byte path_shift, caps_lock;
 static const char *input_error, *shown_input_error;
@@ -66,12 +67,28 @@ static const char *tail(const char *text, byte width) {
     return length > width ? text + length - width : text;
 }
 
+static void footer_dirty(void) {
+    label(306, 178, dirty ? "*" : " ", GOLD, PANEL);
+}
+
+static void footer_message(void) {
+    label(8, 178, playing ? "Playing / Space stops" : status ? status :
+          filename[0] ? tail(filename, 45) : "Untitled.zsf", status ? GOLD : MINT, PANEL);
+}
+
+static void set_status(const char *message) {
+    if (status != message) {
+        status = message;
+        fill(8, 178, 270, 7, PANEL);
+        footer_message();
+    }
+}
+
 static void footer(void) {
     fill(0, 175, 320, 25, PANEL);
     zui_status(&editor_ui);
-    label(8, 178, playing ? "Playing / Space stops" : status ? status :
-          filename[0] ? tail(filename, 45) : "Untitled.zsf", status ? GOLD : MINT, PANEL);
-    if (dirty) label(306, 178, "*", GOLD, PANEL);
+    footer_message();
+    if (dirty) footer_dirty();
     label(8, 191, "SPACE PLAY   ENTER EDIT   F2 SAVE   F1 HELP", WHITE, PANEL);
 }
 
@@ -79,23 +96,29 @@ static byte pitch_y(word hz, word peak) {
     return PLOT_Y + PLOT_H - 1 - (word)((uint32_t)hz * (PLOT_H - 1) / peak);
 }
 
-static byte plot_top[PLOT_W], plot_bottom[PLOT_W], plot_ink[PLOT_W];
-static byte plot_row[PLOT_W];
-static word plot_total, plot_peak, highlight_x, highlight_width;
+typedef struct {
+    byte top[PLOT_W], bottom[PLOT_W];
+} PitchSpans;
 
-static void plot_column(word x, byte a, byte b, byte ink) {
-    if (plot_ink[x] == GOLD && ink != GOLD) return;
-    plot_top[x] = a < b ? a : b;
-    plot_bottom[x] = a < b ? b : a;
-    plot_ink[x] = ink;
+static PitchSpans curve, highlight;
+static word plot_edges[EFFECT_CAPACITY + 1];
+static byte plot_start_y[EFFECT_CAPACITY], plot_end_y[EFFECT_CAPACITY];
+static byte plot_row[PLOT_W];
+static word plot_total, plot_peak, highlight_start, highlight_end;
+
+static void plot_column(PitchSpans *spans, word x, byte a, byte b) {
+    spans->top[x] = a < b ? a : b;
+    spans->bottom[x] = a < b ? b : a;
 }
 
-static void plot_segment(word x, word end, byte y0, byte y1, byte ink) {
+static void plot_segment(PitchSpans *spans, byte segment) {
+    word x = plot_edges[segment], end = plot_edges[segment + 1];
+    byte y0 = plot_start_y[segment], y1 = plot_end_y[segment];
     word width = end - x, error = 0;
     byte rise = y0 < y1 ? y1 - y0 : y0 - y1;
     int step = y0 < y1 ? 1 : -1;
     if (!width) {
-        plot_column(x < PLOT_W ? x : PLOT_W - 1, y0, y1, ink);
+        plot_column(spans, x < PLOT_W ? x : PLOT_W - 1, y0, y1);
         return;
     }
     while (x < end) {
@@ -105,13 +128,25 @@ static void plot_segment(word x, word end, byte y0, byte y1, byte ink) {
             y += step;
             error -= width;
         }
-        plot_column(x++, y0, y, ink);
+        plot_column(spans, x++, y0, y);
         y0 = y;
     }
 }
 
+static void highlight_bounds(word *start, word *end) {
+    *start = plot_edges[selection];
+    if (*start == PLOT_W) --*start;
+    *end = plot_edges[selection + 1];
+    if (*end <= *start) *end = *start + 1;
+}
+
+static void prepare_highlight(void) {
+    highlight_bounds(&highlight_start, &highlight_end);
+    plot_segment(&highlight, selection);
+}
+
 static void prepare_timeline(void) {
-    word elapsed = 0, x = 0;
+    word elapsed = 0;
     plot_total = 0;
     plot_peak = 1;
     for (byte i = 0; i < effect.count; ++i) {
@@ -120,41 +155,110 @@ static void prepare_timeline(void) {
         if (s->from_hz > plot_peak) plot_peak = s->from_hz;
         if (s->to_hz > plot_peak) plot_peak = s->to_hz;
     }
-    memset(plot_ink, 0, sizeof plot_ink);
+    plot_edges[0] = 0;
     for (byte i = 0; i < effect.count; ++i) {
-        word end;
         const Segment *s = &effect.segments[i];
         elapsed += s->frames;
-        end = (word)((uint32_t)elapsed * PLOT_W / plot_total);
-        plot_segment(x, end, pitch_y(s->from_hz, plot_peak), pitch_y(s->to_hz, plot_peak),
-                     i == selection ? GOLD : MINT);
-        if (i == selection) {
-            highlight_x = PLOT_X + (x < PLOT_W ? x : PLOT_W - 1);
-            highlight_width = end > x ? end - x : 1;
-        }
-        x = end;
+        plot_edges[i + 1] = (word)((uint32_t)elapsed * PLOT_W / plot_total);
+        plot_start_y[i] = pitch_y(s->from_hz, plot_peak);
+        plot_end_y[i] = pitch_y(s->to_hz, plot_peak);
+        plot_segment(&curve, i);
     }
+    prepare_highlight();
+}
+
+static byte plot_paper(byte y) {
+    return (y - PLOT_Y) % 12 == 0 ? EDGE : PANEL;
+}
+
+static void write_plot_row(word start, word end, byte y) {
+    editor_ui.renderer->write(editor_ui.target, PLOT_X + start, y, plot_row + start, end - start);
+}
+
+static void highlight_bar(byte ink) {
+    fill(PLOT_X + highlight_start, 75, highlight_end - highlight_start, 1, ink);
 }
 
 static void draw_timeline(void) {
     zui_rect plot = {PLOT_X, PLOT_Y, PLOT_W, PLOT_H};
     word start_col, end_col;
-    fill(6, 15, 308, 64, PANEL);
+    fill(6, 15, 308, TIMELINE_BOTTOM - 15, PANEL);
     label(10, 18, "PITCH / FRAMES", MINT, PANEL);
     number(171, 18, plot_peak, WHITE, PANEL);
     label(205, 18, "HZ MAX", WHITE, PANEL);
     number(256, 18, plot_total, WHITE, PANEL);
     label(290, 18, "FR", WHITE, PANEL);
-    fill(highlight_x, 75, highlight_width, 1, GOLD);
+    highlight_bar(GOLD);
     if (!video_crop(&plot)) return;
     start_col = plot.x - PLOT_X;
     end_col = start_col + plot.w;
     for (byte y = plot.y; y < plot.y + plot.h; ++y) {
-        byte paper = (y - PLOT_Y) % 12 == 0 ? EDGE : PANEL;
-        for (word col = start_col; col < end_col; ++col)
-            plot_row[col] = plot_ink[col] && y >= plot_top[col] && y <= plot_bottom[col] ?
-                           plot_ink[col] : paper;
-        editor_ui.renderer->write(editor_ui.target, plot.x, y, plot_row + start_col, plot.w);
+        byte paper = plot_paper(y);
+        for (word col = start_col; col < end_col; ++col) {
+            if (col >= highlight_start && col < highlight_end)
+                plot_row[col] = y >= highlight.top[col] && y <= highlight.bottom[col] ? GOLD : paper;
+            else
+                plot_row[col] = y >= curve.top[col] && y <= curve.bottom[col] ? MINT : paper;
+        }
+        write_plot_row(start_col, end_col, y);
+    }
+}
+
+static void repaint_highlight(byte active, word shared_col) {
+    byte top = PLOT_Y + PLOT_H - 1, bottom = PLOT_Y;
+    byte ink = active ? GOLD : MINT;
+    byte bar = active ? GOLD : PANEL;
+    for (word col = highlight_start; col < highlight_end; ++col) {
+        if (curve.top[col] < top) top = curve.top[col];
+        if (highlight.top[col] < top) top = highlight.top[col];
+        if (curve.bottom[col] > bottom) bottom = curve.bottom[col];
+        if (highlight.bottom[col] > bottom) bottom = highlight.bottom[col];
+    }
+    /* Several short segments can share a pixel column. Restore the base
+       curve wherever it differs from the selected segment at that column. */
+    for (byte y = top; y <= bottom; ++y) {
+        word run = highlight_end;
+        byte paper = plot_paper(y);
+        for (word col = highlight_start; col < highlight_end; ++col) {
+            byte base_pixel = y >= curve.top[col] && y <= curve.bottom[col];
+            byte selected_pixel = y >= highlight.top[col] && y <= highlight.bottom[col];
+            if (col != shared_col && (base_pixel || selected_pixel)) {
+                if (run == highlight_end) run = col;
+                plot_row[col] = (active ? selected_pixel : base_pixel) ? ink : paper;
+            } else if (run < highlight_end) {
+                write_plot_row(run, col, y);
+                run = highlight_end;
+            }
+        }
+        if (run < highlight_end) write_plot_row(run, highlight_end, y);
+    }
+    if (shared_col >= highlight_start && shared_col < highlight_end) {
+        if (shared_col > highlight_start)
+            fill(PLOT_X + highlight_start, 75, shared_col - highlight_start, 1, bar);
+        if (shared_col + 1 < highlight_end)
+            fill(PLOT_X + shared_col + 1, 75, highlight_end - shared_col - 1, 1, bar);
+    } else highlight_bar(bar);
+}
+
+static void update_highlight(void) {
+    word start, end, shared_col = PLOT_W;
+    byte old_top = 0, old_bottom = 0;
+    highlight_bounds(&start, &end);
+    if (start < highlight_end && highlight_start < end) {
+        /* Distinct segments intersect only when projected onto one column. */
+        shared_col = start > highlight_start ? start : highlight_start;
+        old_top = highlight.top[shared_col];
+        old_bottom = highlight.bottom[shared_col];
+    }
+    repaint_highlight(0, shared_col);
+    prepare_highlight();
+    repaint_highlight(1, shared_col);
+    if (shared_col != PLOT_W) {
+        for (byte y = PLOT_Y; y < PLOT_Y + PLOT_H; ++y) {
+            byte before = y >= old_top && y <= old_bottom;
+            byte after = y >= highlight.top[shared_col] && y <= highlight.bottom[shared_col];
+            if (before != after) fill(PLOT_X + shared_col, y, 1, 1, after ? GOLD : plot_paper(y));
+        }
     }
 }
 
@@ -165,6 +269,29 @@ static void timeline(void) {
 
 static const word columns[] = {43, 130, 194, 259};
 
+static void table_row(byte i) {
+    byte r = i - first, y = 96 + r * 10;
+    byte paper = i == selection ? EDGE : PANEL;
+    const Segment *segment = &effect.segments[i];
+    zui_rect row = {7, y - 1, 306, 10};
+    if (!video_crop(&row)) return;
+    fill(7, y - 1, 306, 10, paper);
+    number(10, y, i + 1, WHITE, paper);
+    label(columns[WAVE], y, wave_names[segment->wave], i == selection && field == WAVE ? GOLD : WHITE, paper);
+    number(columns[FROM], y, segment->from_hz, i == selection && field == FROM ? GOLD : WHITE, paper);
+    number(columns[TO], y, segment->to_hz, i == selection && field == TO ? GOLD : WHITE, paper);
+    number(columns[FRAMES], y, segment->frames, i == selection && field == FRAMES ? GOLD : WHITE, paper);
+    if (r == TABLE_ROWS - 1 && first + TABLE_ROWS < effect.count) label(299, 162, "V", GOLD, PANEL);
+}
+
+static void table_rows(void) {
+    fill(299, 84, 6, 7, PANEL);
+    fill(299, 162, 6, 7, PANEL);
+    if (first) label(299, 84, "^", GOLD, PANEL);
+    for (byte r = 0; r < TABLE_ROWS && first + r < effect.count; ++r)
+        table_row(first + r);
+}
+
 static void table(void) {
     fill(6, 82, 308, 90, PANEL);
     label(10, 84, "#", MINT, PANEL);
@@ -172,19 +299,7 @@ static void table(void) {
     label(columns[FROM], 84, "FROM HZ", MINT, PANEL);
     label(columns[TO], 84, "TO HZ", MINT, PANEL);
     label(columns[FRAMES], 84, "FRAMES", MINT, PANEL);
-    for (byte r = 0; r < TABLE_ROWS && first + r < effect.count; ++r) {
-        byte i = first + r, y = 96 + r * 10;
-        byte paper = i == selection ? EDGE : PANEL;
-        const Segment *s = &effect.segments[i];
-        fill(7, y - 1, 306, 10, paper);
-        number(10, y, i + 1, WHITE, paper);
-        label(columns[WAVE], y, wave_names[s->wave], i == selection && field == WAVE ? GOLD : WHITE, paper);
-        number(columns[FROM], y, s->from_hz, i == selection && field == FROM ? GOLD : WHITE, paper);
-        number(columns[TO], y, s->to_hz, i == selection && field == TO ? GOLD : WHITE, paper);
-        number(columns[FRAMES], y, s->frames, i == selection && field == FRAMES ? GOLD : WHITE, paper);
-    }
-    if (first) label(299, 84, "^", GOLD, PANEL);
-    if (first + TABLE_ROWS < effect.count) label(299, 162, "V", GOLD, PANEL);
+    table_rows();
 }
 
 #ifdef ZSEFX_ZUI_DROPDOWN
@@ -209,11 +324,13 @@ static const char *const shortcuts[] = {
 
 #define TAB_COUNT (sizeof tabs / sizeof tabs[0])
 
-static void restore_menu(const zui_rect *area) {
+static void restore_workspace(const zui_rect *area) {
+    zui_rect plot_panel = {6, 15, 308, TIMELINE_BOTTOM - 15};
+    zui_rect table_panel = {6, 82, 308, 90};
     video_clip(area);
     zui_fill(&editor_ui, *area, BG);
-    draw_timeline();
-    table();
+    if (video_crop(&plot_panel)) draw_timeline();
+    if (video_crop(&table_panel)) table();
     video_clip(0);
 }
 
@@ -228,7 +345,7 @@ static void menu_item(byte index, zui_dropdown_item *item) {
 }
 
 static const zui_dropdown_bar menu = {
-    &editor_ui, tabs, menu_item, restore_menu, TAB_COUNT, 156
+    &editor_ui, tabs, menu_item, restore_workspace, TAB_COUNT, 156
 };
 
 static void draw_tabs(void) {
@@ -291,7 +408,7 @@ static void open_menu(void) {
 
 static void close_menu(void) {
     draw_tab(menu_tab, 0);
-    restore_menu(&menu_area);
+    restore_workspace(&menu_area);
 }
 
 static void handle_menu(byte key) {
@@ -335,7 +452,8 @@ static void draw(void) {
 }
 
 static void dialog(const char *title) {
-    zui_rect area = {22, 54, 276, 94};
+    zui_rect area;
+    area = dialog_area;
     zui_dialog(&editor_ui, area, title);
 }
 
@@ -397,16 +515,15 @@ static void draw_modal(void) {
 
 static void begin_input(void) {
 #ifdef ZSEFX_ZUI_FORMS
-    zui_rect area = {22, 54, 276, 94};
     memset(&form_state, 0, sizeof form_state);
     if (mode == PATH) {
-        zui_path_dialog_init(&input_dialog, &area, pending != OPEN,
+        zui_path_dialog_init(&input_dialog, &dialog_area, pending != OPEN,
                              pending == EXPORT ? "Destination .h path" : "Effect .zsf path",
                              path, sizeof path);
         input_dialog.form.title = pending == OPEN ? "Open effect" :
                                   pending == EXPORT ? "Export ZGDK header" : "Save effect";
     } else {
-        zui_text_dialog_init(&input_dialog, &area,
+        zui_text_dialog_init(&input_dialog, &dialog_area,
                              field == FRAMES ? "Duration in frames" : "Frequency in Hz",
                              field == FRAMES ? "1 to 255 frames" : "0 to 22045 Hz",
                              digits, sizeof digits);
@@ -441,6 +558,24 @@ static void return_to_editor(const char *message) {
     status = message;
     mode = EDIT;
     draw();
+}
+
+static void dismiss_dialog(const char *message, byte plot_changed) {
+    if (mode != EDIT) {
+        zui_rect damage;
+        damage = dialog_area;
+        /* Include the two pixels of shadow below and to the right. */
+        damage.w += 2;
+        damage.h += 2;
+        if (plot_changed) {
+            timeline();
+            damage.h -= TIMELINE_BOTTOM - damage.y;
+            damage.y = TIMELINE_BOTTOM;
+        }
+        restore_workspace(&damage);
+    }
+    mode = EDIT;
+    set_status(message);
 }
 
 static void select_row(byte row) {
@@ -496,13 +631,14 @@ static void path_begin(byte action) {
 }
 
 static void file_write(byte overwrite) {
-    byte complete;
+    byte complete, was_dirty = dirty;
     const char *error = file_save(path, &effect, pending == EXPORT, overwrite, &complete);
     if (complete && pending != EXPORT) {
         strcpy(filename, path);
         dirty = 0;
     }
-    return_to_editor(error ? error : pending == EXPORT ? "ZGDK header exported" : "Effect saved");
+    dismiss_dialog(error ? error : pending == EXPORT ? "ZGDK header exported" : "Effect saved", 0);
+    if (dirty != was_dirty) footer_dirty();
 }
 
 static const char *open_effect(const char *name) {
@@ -551,7 +687,9 @@ static void edit_cell(void) {
     if (field == WAVE) {
         s->wave = (s->wave + 1) % WAVE_COUNT;
         dirty = 1;
-        return_to_editor(0);
+        table_row(selection);
+        footer_dirty();
+        set_status(0);
         return;
     }
     effect_number(digits, field == FROM ? s->from_hz : field == TO ? s->to_hz : s->frames);
@@ -563,20 +701,28 @@ static void accept_number(void) {
     uint32_t value = 0;
     word limit = field == FRAMES ? 255 : EFFECT_MAX_HZ;
     Segment *s = &effect.segments[selection];
+    word previous = field == FROM ? s->from_hz : field == TO ? s->to_hz : s->frames;
     for (const char *p = digits; *p; ++p) value = value * 10 + (*p - '0');
     if (!digits[0] || value > limit || (!value && field == FRAMES)) {
         input_error = "Value out of range";
+        return;
+    }
+    if (value == previous) {
+        dismiss_dialog(0, 0);
         return;
     }
     if (field == FROM) s->from_hz = (word)value;
     else if (field == TO) s->to_hz = (word)value;
     else s->frames = (byte)value;
     dirty = 1;
-    return_to_editor(0);
+    dismiss_dialog(0, 1);
+    table_row(selection);
+    footer_dirty();
 }
 
 static void command(byte action) {
     const char *message = 0;
+    byte changed = 0;
     pending = action;
     if (action <= QUIT) {
         if (dirty && (action == NEW || action == OPEN || action == QUIT)) {
@@ -592,7 +738,7 @@ static void command(byte action) {
         if (action == DUPLICATE) source = &effect.segments[selection];
         if (effect_insert(&effect, selection + 1, source)) {
             select_row(selection + 1);
-            dirty = 1;
+            changed = 1;
         } else message = "Effect already has 64 segments";
         break;
     }
@@ -601,7 +747,7 @@ static void command(byte action) {
         else {
             effect_delete(&effect, selection);
             select_row(selection < effect.count ? selection : effect.count - 1);
-            dirty = 1;
+            changed = 1;
         }
         break;
     case MOVE_UP:
@@ -611,13 +757,19 @@ static void command(byte action) {
             byte next = action == MOVE_UP ? selection - 1 : selection + 1;
             effect_move(&effect, selection, next);
             select_row(next);
-            dirty = 1;
+            changed = 1;
         }
         break;
     case PLAY: start_preview(); return;
     case GUIDE: mode = HELP; draw_modal(); return;
     }
-    return_to_editor(message);
+    if (changed) {
+        dirty = 1;
+        timeline();
+        table();
+        footer_dirty();
+    }
+    set_status(message);
 }
 
 static byte input_key(byte key) {
@@ -641,7 +793,7 @@ static byte input_key(byte key) {
 
 static void handle_modal(byte key) {
     byte accept = key == '\n';
-    if (key == KB_ESC) { return_to_editor(0); return; }
+    if (key == KB_ESC) { dismiss_dialog(0, 0); return; }
     switch (mode) {
     case NUMBER:
         if (input_submit) return;
@@ -657,14 +809,14 @@ static void handle_modal(byte key) {
         break;
     case DISCARD:
     case OVERWRITE:
-        if (key == 'n') return_to_editor(0);
+        if (key == 'n') dismiss_dialog(0, 0);
         else if (key == 'y') {
             if (mode == OVERWRITE) file_write(1);
             else begin(pending);
         }
         break;
     case HELP:
-        if (accept || key == KB_F1) return_to_editor(0);
+        if (accept || key == KB_F1) dismiss_dialog(0, 0);
         break;
     case PRESETS:
         if (accept) { load_preset(); return_to_editor(0); }
@@ -680,6 +832,7 @@ static void handle_modal(byte key) {
 static void handle_key(byte key) {
     static const byte actions[] = {'n', 'o', KB_F2, 's', 'x', 'q', 'a', 'd', KB_DELETE,
                                    '[', ']', ' ', KB_F1};
+    byte old_selection, old_first, old_field;
     if (playing) {
         stop_preview();
         footer();
@@ -689,6 +842,9 @@ static void handle_key(byte key) {
     if (mode != EDIT) { handle_modal(key); return; }
     for (byte i = 0; i < sizeof actions; ++i)
         if (key == actions[i]) { command(i); return; }
+    old_selection = selection;
+    old_first = first;
+    old_field = field;
     switch (key) {
     case KB_F10:
         mode = MENU;
@@ -707,10 +863,15 @@ static void handle_key(byte key) {
         break;
     default: return;
     }
-    status = 0;
-    timeline();
-    table();
-    footer();
+    if (selection != old_selection) {
+        update_highlight();
+        if (first != old_first) table_rows();
+        else {
+            table_row(old_selection);
+            table_row(selection);
+        }
+    } else if (field != old_field) table_row(selection);
+    set_status(0);
 }
 
 static byte normalized_key(byte key) {

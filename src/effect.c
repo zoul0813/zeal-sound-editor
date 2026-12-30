@@ -52,8 +52,9 @@ uint8_t zsf_decode(Effect *effect, const uint8_t *data, uint16_t size) {
 }
 
 uint8_t effect_insert(Effect *effect, uint8_t at, const Segment *segment) {
-    Segment value = *segment;
-    if (effect->count >= EFFECT_CAPACITY || at > effect->count || !segment_valid(&value)) return 0;
+    Segment value;
+    if (effect->count >= EFFECT_CAPACITY || at > effect->count || !segment_valid(segment)) return 0;
+    value = *segment;
     for (uint8_t i = effect->count; i > at; --i) effect->segments[i] = effect->segments[i - 1];
     effect->segments[at] = value;
     ++effect->count;
@@ -67,7 +68,8 @@ void effect_delete(Effect *effect, uint8_t at) {
 }
 
 void effect_move(Effect *effect, uint8_t from, uint8_t to) {
-    Segment saved = effect->segments[from];
+    Segment saved;
+    saved = effect->segments[from];
     effect->segments[from] = effect->segments[to];
     effect->segments[to] = saved;
 }

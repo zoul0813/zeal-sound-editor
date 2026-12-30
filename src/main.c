@@ -176,10 +176,9 @@ static const char *const shortcuts[] = {
 #define TAB_COUNT (sizeof tabs / sizeof tabs[0])
 
 static void draw_tabs(void) {
+    const zui_rect *header = &editor_ui.layout->header;
     for (byte i = 0; i < TAB_COUNT; ++i) {
-        zui_rect area = editor_ui.layout->header;
-        area.x = tabs[i].x;
-        area.w = tabs[i].width;
+        zui_rect area = {tabs[i].x, header->y, tabs[i].width, header->h};
         zui_menu_tab(&editor_ui, area, tabs[i].name, mode == MENU && i == menu_tab);
     }
 }

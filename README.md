@@ -4,14 +4,19 @@ Design Zeal Game Dev Kit (ZGDK) sound effects on the Zeal 8-bit Computer. The ed
 
 ## Build and run
 
-With the Zeal Dev Environment, install the Zeal OS SDK, VideoBoard SDK, ZGDK and ZUI. Use a Software Collection that includes ZUI. The ZGDK library must include the sweep sequencer and hardware-only sound initialization.
+With the Zeal Dev Environment, install the Zeal OS SDK, VideoBoard SDK, coreutils and ZGDK. The ZGDK library must include the sweep sequencer and hardware-only sound initialization. Initialize the pinned Zeal UI submodule from the editor checkout, then build from that same directory.
 
 ```sh
-zde --no-tty deps install zos zvb zgdk zui
+git submodule update --init
+zde --no-tty deps install zos zvb coreutils zgdk
 zde --no-tty cmake
 ```
 
-Copy `bin/zsefx.bin` to a writable Zeal disk and launch it from ZShell using the disk path, for example `T:/zsefx.bin`. Change to a writable drive first to save using relative paths. To build outside ZDE, configure with SDCC and GNU objcopy on `PATH` and set `ZOS_PATH`, `ZVB_SDK_PATH`, `ZGDK_PATH`, `COREUTILS_PATH`, and `ZUI_PATH` to the installed SDK roots. The ZUI dependency revision used by the suite is in `UI-PIN`.
+A fresh clone with `git clone --recurse-submodules` initializes Zeal UI as well. If ZDE already has a ZUI SDK installed, the editor uses that SDK. The submodule revision is recorded in `UI-PIN`.
+
+If you previously configured the editor from its parent directory, run `zde --no-tty cmake build/standalone` once to start with a build directory for the standalone mount. Keep using that directory for subsequent builds.
+
+Copy `bin/zsefx.bin` to a writable Zeal disk and launch it from ZShell using the disk path, for example `T:/zsefx.bin`. Change to a writable drive first to save using relative paths. To build outside ZDE, configure with SDCC and GNU objcopy on `PATH` and set `ZOS_PATH`, `ZVB_SDK_PATH`, `ZGDK_PATH` and `COREUTILS_PATH` to the installed SDK roots. Set `ZUI_PATH` too if you want to use an installed ZUI SDK.
 
 ## Edit an effect
 

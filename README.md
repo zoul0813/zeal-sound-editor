@@ -2,41 +2,42 @@
 
 Design Zeal Game Dev Kit (ZGDK) sound effects on the Zeal 8-bit Computer. The editor uses the 320×200 Zeal UI editor-suite theme and the ZGDK sequencer for playback.
 
-## Build and run
+![Zeal Sound FX Editor showing the pitch timeline and segment table for engine.zsf](examples/editor.png)
 
-Use a ZDE Software Collection that provides ZUI, and run these commands from the editor checkout. The ZGDK library must include the sweep sequencer and hardware-only sound initialization.
+## Install and build
 
-```sh
-zde --no-tty deps install zos zvb coreutils zgdk zui
-zde --no-tty cmake
-```
-
-If your catalog does not provide ZUI, clone [Zeal UI Library](https://github.com/zoul0813/zeal-ui-lib) alongside this checkout. With the other SDKs installed, run this from the parent directory so ZDE can see both checkouts.
+With [Zeal Development Environment (ZDE)](https://github.com/zoul0813/zeal-dev-environment) installed, run these commands from the editor checkout:
 
 ```sh
-zde --no-tty exec sh -ec '
-    cmake -S zeal-ui-lib -B zeal-ui-lib/build/for-sound-editor
-    cmake --build zeal-ui-lib/build/for-sound-editor --target zui_sdk
-    export ZUI_PATH="$PWD/zeal-ui-lib/build/for-sound-editor/sdk"
-    build_dir=$(mktemp -d /tmp/zsfe-build.XXXXXX)
-    cmake -S zeal-sound-editor -B "$build_dir"
-    cmake --build "$build_dir"
-'
+zde deps install zos zvb coreutils zgdk zui
+zde cmake
 ```
 
-Copy `bin/zsfe.bin` to a writable Zeal disk and launch it from ZShell using the disk path, for example `T:/zsfe.bin`. Change to a writable drive first to save using relative paths. To build outside ZDE, configure with SDCC and GNU objcopy on `PATH` and set `ZOS_PATH`, `ZVB_SDK_PATH`, `ZGDK_PATH`, `COREUTILS_PATH` and `ZUI_PATH` to the installed SDK roots.
+## Update
 
-To open a file at launch, pass its path to the executable in ZShell.
+From the editor checkout, pull the latest source, sync the dependencies, and rebuild:
 
 ```sh
-./zsfe.bin effect.zsf
+git pull --ff-only
+zde deps install zos zvb coreutils zgdk zui
+zde cmake
 ```
 
-Paths retain the filename's case. The editor requires the ZUI SuiteTheme, Dropdown, and Forms components.
+Replace the executable on your TF card with the newly built copy from `bin/`.
+
+## Run
+
+Copy `bin/zsfe.bin` and the [example effects](examples/) to the same directory on a writable TF card. In ZShell, change to that directory and run:
+
+```sh
+./zsfe.bin jump.zsf
+```
+
+Press **Space** to play or stop the effect. Launch without an argument to start with a one-segment tone, or use **File → New from preset** to start from a tone, sweep, or impact.
 
 ## Example effects
 
-The build copies these files from [`examples/`](examples/) and the license to `bin/` alongside `zsfe.bin`. Copy the examples to your Zeal disk, then use **File → Open** or launch `./zsfe.bin jump.zsf` from the directory containing both files. Press **Space** to preview it.
+The build copies the examples and license to `bin/` alongside `zsfe.bin`. Open an example from **File → Open** or pass its path at launch.
 
 | Effect | Segments | What it demonstrates |
 | --- | ---: | --- |
@@ -44,15 +45,17 @@ The build copies these files from [`examples/`](examples/) and the license to `b
 | [Arcade fire](examples/fire.zsf) | 4 | A descending noise burst with a brief square-wave punch. |
 | [Car engine (advanced)](examples/engine.zsf) | 17 | A starter, uneven idle, two upshifts, and coast-down. This one-shot uses the SFX voice for about two seconds, depending on the frame cadence. |
 
-## Edit an effect
+## Controls
 
-The editor opens on a one-segment tone. Choose **New from preset** for a tone, sweep, or three-segment impact. Equal start and end frequencies give a steady tone. Different frequencies give a linear sweep. Chain up to 64 segments with different waveforms, pitches, and durations.
+Press **F10** to open the menus and **F1** for help. Use the arrow keys and Enter to choose a command, or click with a ZealOS `#MOUS` mouse. Use **F2** to save, **A** to save a copy, and **Q** to quit.
+
+Equal start and end frequencies give a steady tone. Different frequencies give a linear sweep. Chain up to 64 segments with different waveforms, pitches, and durations.
 
 - **Up/Down** select a segment. **Left/Right** select its waveform, start Hz, end Hz, or duration.
 - **Enter** cycles the waveform or opens the selected number. Use **Del** in a field to clear its current value.
 - **Insert** adds a tone after the selection. **D** duplicates the selection. **Del** removes it. **[ / ]** move it earlier or later.
 - **Space** plays or stops the effect. The pitch timeline shows segment lengths in frames and scales to the highest endpoint. The selected segment is gold.
-- **O** opens a .zsf, **F2** saves, **A** saves to another path, and **X** exports a ZGDK header. **F10** opens the menus and **F1** opens keyboard help.
+- **O** opens a `.zsf` file and **X** exports a ZGDK header.
 
 With the ZealOS `#MOUS` device, click a menu tab, preset, dialog button, or the Play button. Click a table cell to select it, then click it again to cycle the waveform or edit its value. Use the keyboard to enter paths and numbers.
 
@@ -77,9 +80,9 @@ sfx_tick();
 
 See the [ZGDK sound documentation](https://github.com/zoul0813/zeal-game-dev-kit/blob/main/docs/Sound.md) for startup, priority playback and cleanup.
 
-## ZSF version 1
+## File format
 
-A .zsf stores one editable effect. Integers wider than a byte are little-endian.
+A `.zsf` stores one editable effect. Integers wider than a byte are little-endian.
 
 | Location | Bytes | Field |
 | --- | ---: | --- |
@@ -93,7 +96,11 @@ A .zsf stores one editable effect. Integers wider than a byte are little-endian.
 
 The file ends after the last segment. ZGDK's divider values and terminator are created for preview and by the exported macros.
 
+## Save and recovery
+
 When replacing a file, the editor keeps its original contents in a recovery copy until the write closes successfully. If a write fails, look for the same stem with `.bsf` for an effect, or `.hbk` for a header.
+
+## Test
 
 Run the host format checks with `sh tests/host.sh`.
 

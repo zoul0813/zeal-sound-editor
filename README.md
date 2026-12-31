@@ -1,6 +1,6 @@
 # Zeal Sound FX Editor
 
-Design Zeal Game Dev Kit (ZGDK) sound effects on the Zeal 8-bit Computer. The editor uses the 320×200 Zeal UI editor-suite theme and the ZGDK sequencer for playback.
+Design Zeal Game Dev Kit (ZGDK) sound effects on the Zeal 8-bit Computer. The editor uses the 320×200 Zeal UI dark theme and the ZGDK sequencer for playback.
 
 ![Zeal Sound FX Editor showing the pitch timeline and segment table for engine.zsf](examples/editor.png)
 

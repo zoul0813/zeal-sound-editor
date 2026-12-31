@@ -1,6 +1,6 @@
 #include "video.h"
 #include "window.h"
-#include "zeal_ui_suite.h"
+#include "zeal_ui_dark.h"
 #include <string.h>
 #include <zos_vfs.h>
 #include <zos_video.h>
@@ -79,7 +79,7 @@ static const zui_renderer renderer = {fill, write_row, 0};
 
 byte video_start(void) {
     byte border = BG;
-    if (!zui_init(&editor_ui, &zui_suite_theme, &renderer, 0, 320, 200, row, sizeof row)) return 0;
+    if (!zui_init(&editor_ui, &zui_dark_theme, &renderer, 0, 320, 200, row, sizeof row)) return 0;
     window_copy(VIDEO_PAGE, VID_MEM_PALETTE_OFFSET, original, sizeof original, 0);
     gfx_enable_screen(0);
     if (gfx_initialize(ZVB_CTRL_VID_MODE_BITMAP_320_MODE, &gfx)) {
@@ -87,7 +87,7 @@ byte video_start(void) {
         return 0;
     }
     window_copy(VIDEO_PAGE, VID_MEM_PALETTE_OFFSET + 2 * BG,
-                (void *)zui_suite_theme.rgb565, sizeof zui_suite_theme.rgb565, 1);
+                (void *)zui_dark_theme.rgb565, sizeof zui_dark_theme.rgb565, 1);
     window_copy(BITMAP_PAGE + 3, PAGE_BYTES - 1, &border, 1, 1);
     fill(0, 0, 0, 320, 200, BG);
     gfx_enable_screen(1);

@@ -9,10 +9,10 @@ zos_use(zgdk)
 zos_use(zui)
 find_package(ZVB_SDK CONFIG REQUIRED)
 find_package(ZGDK CONFIG REQUIRED)
-find_package(ZUI CONFIG REQUIRED COMPONENTS SuiteTheme Dropdown Forms)
+find_package(ZUI CONFIG REQUIRED COMPONENTS DarkTheme Dropdown Forms)
 add_executable(zsfe src/main.c src/video.c src/window.c src/effect.c src/files.c)
 target_compile_options(zsfe PRIVATE --opt-code-size)
-target_link_libraries(zsfe PRIVATE ZUI::Core ZUI::SuiteTheme zgdk zvb_sound zvb_gfx)
+target_link_libraries(zsfe PRIVATE ZUI::Core ZUI::DarkTheme zgdk zvb_sound zvb_gfx)
 zos_add_outputs(zsfe)
 
 add_custom_target(zsfe_assets

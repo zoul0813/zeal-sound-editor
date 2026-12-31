@@ -10,17 +10,18 @@ zos_use(zui)
 find_package(ZVB_SDK CONFIG REQUIRED)
 find_package(ZGDK CONFIG REQUIRED)
 find_package(ZUI CONFIG REQUIRED COMPONENTS SuiteTheme Dropdown Forms)
-add_executable(zsefx src/main.c src/video.c src/window.c src/effect.c src/files.c)
-target_compile_options(zsefx PRIVATE --opt-code-size)
-target_link_libraries(zsefx PRIVATE ZUI::Core ZUI::SuiteTheme zgdk zvb_sound zvb_gfx)
-zos_add_outputs(zsefx)
+add_executable(zsfe src/main.c src/video.c src/window.c src/effect.c src/files.c)
+target_compile_options(zsfe PRIVATE --opt-code-size)
+target_link_libraries(zsfe PRIVATE ZUI::Core ZUI::SuiteTheme zgdk zvb_sound zvb_gfx)
+zos_add_outputs(zsfe)
 
-add_custom_target(zsefx_examples
+add_custom_target(zsfe_assets
     COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}"
     COMMAND ${CMAKE_COMMAND} -E copy_if_different
         "${CMAKE_CURRENT_SOURCE_DIR}/examples/jump.zsf"
         "${CMAKE_CURRENT_SOURCE_DIR}/examples/fire.zsf"
         "${CMAKE_CURRENT_SOURCE_DIR}/examples/engine.zsf"
+        "${CMAKE_CURRENT_SOURCE_DIR}/LICENSE"
         "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}"
     VERBATIM)
-add_dependencies(zsefx zsefx_examples)
+add_dependencies(zsfe zsfe_assets)

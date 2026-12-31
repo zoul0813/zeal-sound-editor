@@ -1,4 +1,4 @@
-# Zeal Sound Editor
+# Zeal Sound FX Editor
 
 Design Zeal Game Dev Kit (ZGDK) sound effects on the Zeal 8-bit Computer. The editor uses the 320×200 Zeal UI editor-suite theme and the ZGDK sequencer for playback.
 
@@ -11,32 +11,32 @@ zde --no-tty deps install zos zvb coreutils zgdk zui
 zde --no-tty cmake
 ```
 
-If your catalog does not provide ZUI, use a sibling `zeal-ui-lib` checkout. With the other SDKs installed, run this from the parent directory containing both checkouts so ZDE can see them.
+If your catalog does not provide ZUI, clone [Zeal UI Library](https://github.com/zoul0813/zeal-ui-lib) alongside this checkout. With the other SDKs installed, run this from the parent directory so ZDE can see both checkouts.
 
 ```sh
 zde --no-tty exec sh -ec '
     cmake -S zeal-ui-lib -B zeal-ui-lib/build/for-sound-editor
     cmake --build zeal-ui-lib/build/for-sound-editor --target zui_sdk
     export ZUI_PATH="$PWD/zeal-ui-lib/build/for-sound-editor/sdk"
-    build_dir=$(mktemp -d /tmp/zsefx-build.XXXXXX)
+    build_dir=$(mktemp -d /tmp/zsfe-build.XXXXXX)
     cmake -S zeal-sound-editor -B "$build_dir"
     cmake --build "$build_dir"
 '
 ```
 
-Copy `bin/zsefx.bin` to a writable Zeal disk and launch it from ZShell using the disk path, for example `T:/zsefx.bin`. Change to a writable drive first to save using relative paths. To build outside ZDE, configure with SDCC and GNU objcopy on `PATH` and set `ZOS_PATH`, `ZVB_SDK_PATH`, `ZGDK_PATH`, `COREUTILS_PATH` and `ZUI_PATH` to the installed SDK roots.
+Copy `bin/zsfe.bin` to a writable Zeal disk and launch it from ZShell using the disk path, for example `T:/zsfe.bin`. Change to a writable drive first to save using relative paths. To build outside ZDE, configure with SDCC and GNU objcopy on `PATH` and set `ZOS_PATH`, `ZVB_SDK_PATH`, `ZGDK_PATH`, `COREUTILS_PATH` and `ZUI_PATH` to the installed SDK roots.
 
 To open a file at launch, pass its path to the executable in ZShell.
 
 ```sh
-./zsefx.bin effect.zsf
+./zsfe.bin effect.zsf
 ```
 
 Paths retain the filename's case. The editor requires the ZUI SuiteTheme, Dropdown, and Forms components.
 
 ## Example effects
 
-The build copies these files from [`examples/`](examples/) to `bin/` alongside `zsefx.bin`. Copy them to your Zeal disk, then use **File → Open** or launch `./zsefx.bin jump.zsf` from the directory containing both files. Press **Space** to preview it.
+The build copies these files from [`examples/`](examples/) and the license to `bin/` alongside `zsfe.bin`. Copy the examples to your Zeal disk, then use **File → Open** or launch `./zsfe.bin jump.zsf` from the directory containing both files. Press **Space** to preview it.
 
 | Effect | Segments | What it demonstrates |
 | --- | ---: | --- |
@@ -96,3 +96,7 @@ The file ends after the last segment. ZGDK's divider values and terminator are c
 When replacing a file, the editor keeps its original contents in a recovery copy until the write closes successfully. If a write fails, look for the same stem with `.bsf` for an effect, or `.hbk` for a header.
 
 Run the host format checks with `sh tests/host.sh`.
+
+## License
+
+[Apache License 2.0](LICENSE).

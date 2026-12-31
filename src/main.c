@@ -378,7 +378,7 @@ static void handle_menu(byte key) {
 static void draw(void) {
     fill(0, 0, 320, 200, BG);
     zui_fill(&editor_ui, editor_ui.layout->header, PANEL);
-    label(7, 2, "ZSEFX", MINT, PANEL);
+    label(7, 2, "ZSFE", MINT, PANEL);
     draw_tabs();
     label(267, 2, "F10 MENU", WHITE, PANEL);
     timeline();

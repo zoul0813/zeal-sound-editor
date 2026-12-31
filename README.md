@@ -32,7 +32,7 @@ To open a file at launch, pass its path to the executable in ZShell.
 ./zsefx.bin effect.zsf
 ```
 
-Paths retain the filename's case. With a ZUI SDK that provides the Forms component, the sound editor uses the library's shared Open and Save path dialogs.
+Paths retain the filename's case. The editor requires the ZUI SuiteTheme, Dropdown, and Forms components.
 
 ## Example effects
 
@@ -50,9 +50,11 @@ The editor opens on a one-segment tone. Choose **New from preset** for a tone, s
 
 - **Up/Down** select a segment. **Left/Right** select its waveform, start Hz, end Hz, or duration.
 - **Enter** cycles the waveform or opens the selected number. Use **Del** in a field to clear its current value.
-- **A** inserts a tone after the selection. **D** duplicates the selection. **Del** removes it. **[ / ]** move it earlier or later.
+- **Insert** adds a tone after the selection. **D** duplicates the selection. **Del** removes it. **[ / ]** move it earlier or later.
 - **Space** plays or stops the effect. The pitch timeline shows segment lengths in frames and scales to the highest endpoint. The selected segment is gold.
-- **O** opens a .zsf, **F2** saves, **S** saves to another path, and **X** exports a ZGDK header. Paths are editable. **F10** opens the menus and **F1** opens keyboard help.
+- **O** opens a .zsf, **F2** saves, **A** saves to another path, and **X** exports a ZGDK header. **F10** opens the menus and **F1** opens keyboard help.
+
+With the ZealOS `#MOUS` device, click a menu tab, preset, dialog button, or the Play button. Click a table cell to select it, then click it again to cycle the waveform or edit its value. Use the keyboard to enter paths and numbers.
 
 Preview advances one ZGDK tick per VideoBoard frame. In a game, call `sfx_tick()` at the intended frame cadence. The SFX sequencer plays one effect at a time. If a game plays music alongside effects, reserve the selected SFX voice in the music.
 

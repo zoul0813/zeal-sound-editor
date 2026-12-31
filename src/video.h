@@ -13,5 +13,6 @@ void video_next_frame(void);
 byte video_in_vblank(void);
 void video_clip(const zui_rect *area);
 byte video_crop(zui_rect *area);
+void cursor_transfer(void *, word x, word y, byte w, byte h, byte *pixels, byte write);
 
 #endif

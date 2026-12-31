@@ -38,24 +38,33 @@ byte video_crop(zui_rect *area) {
     return 1;
 }
 
-static void bitmap_row(word x, word y, const byte *pixels, word width) {
+static void bitmap_copy(word x, word y, void *data, word width, byte write) {
+    byte *pixels = data;
     word address = y * 320u + x;
     word offset = address & (PAGE_BYTES - 1);
     word first = PAGE_BYTES - offset;
     byte page = BITMAP_PAGE + (address >> 14);
     if (first < width) {
-        window_copy(page++, offset, (void *)pixels, first, 1);
+        window_copy(page++, offset, pixels, first, write);
         pixels += first;
         width -= first;
         offset = 0;
     }
-    window_copy(page, offset, (void *)pixels, width, 1);
+    window_copy(page, offset, pixels, width, write);
+}
+
+void cursor_transfer(void *target, word x, word y, byte w, byte h, byte *pixels, byte write) {
+    (void)target;
+    while (h--) {
+        bitmap_copy(x, y++, pixels, w, write);
+        pixels += 8;
+    }
 }
 
 static void write_row(void *target, word x, word y, const byte *pixels, word width) {
     zui_rect area = {x, y, width, 1};
     (void)target;
-    if (video_crop(&area)) bitmap_row(area.x, y, pixels + ((word)area.x - x), area.w);
+    if (video_crop(&area)) bitmap_copy(area.x, y, (void *)(pixels + ((word)area.x - x)), area.w, 1);
 }
 
 static void fill(void *target, word x, word y, word w, word h, byte color) {
@@ -63,7 +72,7 @@ static void fill(void *target, word x, word y, word w, word h, byte color) {
     (void)target;
     if (!video_crop(&area)) return;
     memset(solid, color, area.w);
-    for (word i = 0; i < area.h; ++i) bitmap_row(area.x, area.y + i, solid, area.w);
+    for (word i = 0; i < area.h; ++i) bitmap_copy(area.x, area.y + i, solid, area.w, 1);
 }
 
 static const zui_renderer renderer = {fill, write_row, 0};

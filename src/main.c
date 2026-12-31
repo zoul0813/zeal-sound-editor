@@ -1,15 +1,14 @@
 #include "effect.h"
 #include "files.h"
 #include "video.h"
+#include "zeal_ui_mouse.h"
 #include <string.h>
 #include <zos_errors.h>
 #include <zos_keyboard.h>
 #include <zos_vfs.h>
 #include <zgdk/sound/sfx.h>
 #include <zgdk/sound/sounds.h>
-#ifdef ZSEFX_ZUI_FORMS
 #include "zeal_ui_form.h"
-#endif
 
 enum { TABLE_ROWS = 7, PLOT_X = 9, PLOT_W = 302, PLOT_Y = 34, PLOT_H = 39, TIMELINE_BOTTOM = 79 };
 enum { EDIT, MENU, NUMBER, PATH, DISCARD, OVERWRITE, HELP, PRESETS };
@@ -34,16 +33,17 @@ static sfx_seg playback[EFFECT_CAPACITY + 1];
 static const byte hardware_wave[] = {WAV_SQUARE, WAV_TRIANGLE, WAV_SAWTOOTH, WAV_NOISE};
 static byte mode, selection, first, field, dirty, pending, preset;
 static byte running = 1, playing, audio_ready;
+static zui_mouse mouse;
 static char filename[PATH_MAX], path[PATH_MAX], digits[6];
 static const char *status;
 static const zui_rect dialog_area = {22, 54, 276, 94};
+static const zui_rect dialog_ok = {34, 129, 84, 12}, dialog_cancel = {194, 129, 88, 12};
+static const zui_rect play_button = {8, 187, 70, 13};
 static byte input_repaint, input_submit;
-static byte path_shift, caps_lock;
+static byte path_shift, ctrl, caps_lock;
 static const char *input_error, *shown_input_error;
-#ifdef ZSEFX_ZUI_FORMS
 static zui_text_dialog input_dialog;
 static zui_form_state form_state;
-#endif
 static void draw(void);
 static void command(byte action);
 
@@ -84,12 +84,19 @@ static void set_status(const char *message) {
     }
 }
 
+static void preview_status(void) {
+    fill(8, 178, 270, 7, PANEL);
+    footer_message();
+    zui_button(&editor_ui, play_button, playing ? "STOP" : "PLAY", playing);
+}
+
 static void footer(void) {
     fill(0, 175, 320, 25, PANEL);
     zui_status(&editor_ui);
     footer_message();
     if (dirty) footer_dirty();
-    label(8, 191, "SPACE PLAY   ENTER EDIT   F2 SAVE   F1 HELP", WHITE, PANEL);
+    zui_button(&editor_ui, play_button, playing ? "STOP" : "PLAY", playing);
+    label(87, 191, "SPACE PLAY   ENTER EDIT   F2 SAVE", WHITE, PANEL);
 }
 
 static byte pitch_y(word hz, word peak) {
@@ -302,15 +309,7 @@ static void table(void) {
     table_rows();
 }
 
-#ifdef ZSEFX_ZUI_DROPDOWN
 static const zui_dropdown_tab tabs[] = {
-#else
-static const struct {
-    const char *label;
-    word x;
-    byte width, first, count;
-} tabs[] = {
-#endif
     {"FILE", 48, 36, 0, 6}, {"SEGMENT", 94, 54, 6, 5}, {"PREVIEW", 158, 54, 11, 1},
     {"HELP", 222, 36, 12, 1}
 };
@@ -319,7 +318,7 @@ static const char *const menu_labels[] = {
     "Insert after", "Duplicate", "Delete", "Move up", "Move down", "Play effect", "Keyboard help"
 };
 static const char *const shortcuts[] = {
-    "N", "O", "F2", "S", "X", "Q", "A", "D", "DEL", "[", "]", "SPACE", "F1"
+    "N", "O", "F2", "A", "X", "Q", "Ins", "D", "DEL", "[", "]", "SPACE", "F1"
 };
 
 #define TAB_COUNT (sizeof tabs / sizeof tabs[0])
@@ -334,7 +333,6 @@ static void restore_workspace(const zui_rect *area) {
     video_clip(0);
 }
 
-#ifdef ZSEFX_ZUI_DROPDOWN
 static zui_dropdown dropdown;
 
 static void menu_item(byte index, zui_dropdown_item *item) {
@@ -352,12 +350,19 @@ static void draw_tabs(void) {
     zui_dropdown_tabs(&menu);
 }
 
-static void open_menu(void) {
-    zui_dropdown_open(&menu, &dropdown, 0);
+static void open_menu(byte tab) {
+    mode = MENU;
+    zui_dropdown_open(&menu, &dropdown, tab);
+}
+
+static void menu_result(byte result) {
+    if (result == ZUI_MENU_OPEN) return;
+    mode = EDIT;
+    if (result != ZUI_MENU_CLOSED) command(result);
 }
 
 static void handle_menu(byte key) {
-    byte nav, result;
+    byte nav;
     switch (key) {
     case KB_LEFT_ARROW: nav = ZUI_MENU_LEFT; break;
     case KB_RIGHT_ARROW: nav = ZUI_MENU_RIGHT; break;
@@ -367,78 +372,8 @@ static void handle_menu(byte key) {
     case KB_ESC: case KB_F10: nav = ZUI_MENU_CANCEL; break;
     default: return;
     }
-    result = zui_dropdown_key(&menu, &dropdown, nav);
-    if (result == ZUI_MENU_OPEN) return;
-    mode = EDIT;
-    if (result != ZUI_MENU_CLOSED) command(result);
+    menu_result(zui_dropdown_key(&menu, &dropdown, nav));
 }
-#else
-/* Released SDKs without the dropdown controller still provide the menu primitives. */
-static byte menu_tab, menu_row;
-static zui_rect menu_area;
-
-static void draw_tab(byte tab, byte active) {
-    const zui_rect *header = &editor_ui.layout->header;
-    zui_rect area = {tabs[tab].x, header->y, tabs[tab].width, header->h};
-    zui_menu_tab(&editor_ui, area, tabs[tab].label, active);
-}
-
-static void draw_tabs(void) {
-    for (byte i = 0; i < TAB_COUNT; ++i) draw_tab(i, 0);
-}
-
-static void draw_menu_row(byte row) {
-    byte item = tabs[menu_tab].first + row;
-    zui_rect area = {menu_area.x, menu_area.y + row * ZUI_MENU_ROW_HEIGHT,
-                     menu_area.w, ZUI_MENU_ROW_HEIGHT};
-    zui_menu_row(&editor_ui, area, menu_labels[item], shortcuts[item], 0, row == menu_row);
-}
-
-static void show_menu(byte tab) {
-    menu_tab = tab;
-    menu_row = 0;
-    zui_menu_rect(&editor_ui, &menu_area, tabs[tab].x, 156, 0, tabs[tab].count);
-    draw_tab(tab, 1);
-    for (byte i = 0; i < tabs[tab].count; ++i) draw_menu_row(i);
-}
-
-static void open_menu(void) {
-    show_menu(0);
-}
-
-static void close_menu(void) {
-    draw_tab(menu_tab, 0);
-    restore_workspace(&menu_area);
-}
-
-static void handle_menu(byte key) {
-    byte row = menu_row, last = tabs[menu_tab].count - 1;
-    switch (key) {
-    case KB_LEFT_ARROW:
-        close_menu();
-        show_menu(menu_tab ? menu_tab - 1 : TAB_COUNT - 1);
-        return;
-    case KB_RIGHT_ARROW:
-        close_menu();
-        show_menu((menu_tab + 1) % TAB_COUNT);
-        return;
-    case KB_UP_ARROW: menu_row = row ? row - 1 : last; break;
-    case KB_DOWN_ARROW: menu_row = row == last ? 0 : row + 1; break;
-    case '\n':
-    case KB_ESC:
-    case KB_F10:
-        close_menu();
-        mode = EDIT;
-        if (key == '\n') command(tabs[menu_tab].first + row);
-        return;
-    default: return;
-    }
-    if (row != menu_row) {
-        draw_menu_row(row);
-        draw_menu_row(menu_row);
-    }
-}
-#endif
 
 static void draw(void) {
     fill(0, 0, 320, 200, BG);
@@ -458,40 +393,23 @@ static void dialog(const char *title) {
 }
 
 static void dialog_input(void) {
-#ifdef ZSEFX_ZUI_FORMS
     zui_form_draw_field(&editor_ui, &input_dialog.form, &form_state, 0);
-#else
-    zui_rect area = {33, 95, 254, 13};
-    zui_field(&editor_ui, area, mode == PATH ? path : digits, 40, 1);
-#endif
 }
 
 static void draw_modal(void) {
     switch (mode) {
-#ifdef ZSEFX_ZUI_FORMS
     case NUMBER:
     case PATH:
         zui_form_draw(&editor_ui, &input_dialog.form, &form_state);
+        zui_button(&editor_ui, dialog_ok, mode == NUMBER ? "APPLY" : "OK", 1);
+        zui_button(&editor_ui, dialog_cancel, "CANCEL", 0);
         break;
-#else
-    case NUMBER:
-        dialog(field == FRAMES ? "Duration in frames" : "Frequency in Hz");
-        label(34, 80, field == FRAMES ? "1 to 255 frames" : "0 to 22045 Hz", MINT, PANEL);
-        dialog_input();
-        label(34, 125, "ENTER APPLY   ESC CANCEL   DEL CLEAR", WHITE, PANEL);
-        break;
-    case PATH:
-        dialog(pending == OPEN ? "Open effect" : pending == EXPORT ? "Export ZGDK header" : "Save effect");
-        label(34, 80, pending == EXPORT ? "Destination .h path" : "Effect .zsf path", MINT, PANEL);
-        dialog_input();
-        label(34, 125, "ENTER OK   ESC CANCEL   DEL CLEAR", WHITE, PANEL);
-        break;
-#endif
     case DISCARD:
     case OVERWRITE:
         dialog(mode == DISCARD ? "Discard unsaved changes?" : "Overwrite existing file?");
         if (mode == OVERWRITE) label(34, 86, tail(path, 40), GOLD, PANEL);
-        label(34, 125, "Y CONFIRM   N OR ESC CANCEL", WHITE, PANEL);
+        zui_button(&editor_ui, dialog_ok, "YES [Y]", 1);
+        zui_button(&editor_ui, dialog_cancel, "CANCEL", 0);
         break;
     case PRESETS:
         dialog("New effect");
@@ -499,22 +417,23 @@ static void draw_modal(void) {
             zui_rect area = {34, 75 + i * 15, 250, 13};
             zui_button(&editor_ui, area, presets[i].name, i == preset);
         }
-        label(34, 126, "UP/DOWN SELECT   ENTER OK   ESC CANCEL", WHITE, PANEL);
+        label(34, 132, "UP/DOWN SELECT", WHITE, PANEL);
+        zui_button(&editor_ui, dialog_cancel, "CANCEL", 0);
         break;
     case HELP:
         dialog("Keyboard help");
         label(34, 74, "ARROWS SELECT CELL   ENTER EDIT", WHITE, PANEL);
         label(34, 85, "ENTER ON WAVE CYCLES THE WAVEFORM", WHITE, PANEL);
-        label(34, 96, "A INSERT   D DUPLICATE   DEL DELETE", WHITE, PANEL);
+        label(34, 96, "INS INSERT  D DUPLICATE  DEL DELETE", WHITE, PANEL);
         label(34, 107, "[ / ] MOVE   PGUP/PGDN SCROLL", WHITE, PANEL);
-        label(34, 118, "N NEW  O OPEN  S SAVE AS  X EXPORT", WHITE, PANEL);
-        label(34, 129, "F10 MENU   SPACE PREVIEW   ESC RETURN", WHITE, PANEL);
+        label(34, 118, "N NEW  O OPEN  A SAVE AS  X EXPORT", WHITE, PANEL);
+        label(34, 129, "F10 MENU   SPACE PREVIEW", WHITE, PANEL);
+        zui_button(&editor_ui, dialog_cancel, "CLOSE", 0);
         break;
     }
 }
 
 static void begin_input(void) {
-#ifdef ZSEFX_ZUI_FORMS
     memset(&form_state, 0, sizeof form_state);
     if (mode == PATH) {
         zui_path_dialog_init(&input_dialog, &dialog_area, pending != OPEN,
@@ -527,9 +446,8 @@ static void begin_input(void) {
                              field == FRAMES ? "Duration in frames" : "Frequency in Hz",
                              field == FRAMES ? "1 to 255 frames" : "0 to 22045 Hz",
                              digits, sizeof digits);
-        input_dialog.form.hint = "ENTER APPLY   ESC CANCEL   DEL CLEAR";
     }
-#endif
+    input_dialog.form.hint = 0;
     input_error = shown_input_error = 0;
     input_repaint = INPUT_NEW;
     input_submit = 0;
@@ -614,7 +532,7 @@ static void start_preview(void) {
     sfx_play(playback);
     playing = 1;
     status = 0;
-    footer();
+    preview_status();
 }
 
 static void path_begin(byte action) {
@@ -773,22 +691,9 @@ static void command(byte action) {
 }
 
 static byte input_key(byte key) {
-#ifdef ZSEFX_ZUI_FORMS
     byte action = key == KB_DELETE ? ZUI_FORM_CLEAR :
                   key == '\b' ? ZUI_FORM_BACKSPACE : ZUI_FORM_TYPE;
     return zui_form_key(&input_dialog.form, &form_state, action, key) == ZUI_FORM_FIELD_CHANGED;
-#else
-    char *text = mode == PATH ? path : digits;
-    word capacity = mode == PATH ? sizeof path : sizeof digits;
-    size_t len = strlen(text);
-    if (key == KB_DELETE) text[0] = 0;
-    else if (key == '\b' && len) text[len - 1] = 0;
-    else if (key >= 32 && key <= 126 && len + 1 < capacity) {
-        text[len] = key;
-        text[len + 1] = 0;
-    } else return 0;
-    return 1;
-#endif
 }
 
 static void handle_modal(byte key) {
@@ -829,13 +734,25 @@ static void handle_modal(byte key) {
     }
 }
 
+static void repaint_selection(byte old_selection, byte old_first, byte old_field) {
+    if (selection != old_selection) {
+        update_highlight();
+        if (first != old_first) table_rows();
+        else {
+            table_row(old_selection);
+            table_row(selection);
+        }
+    } else if (field != old_field) table_row(selection);
+    set_status(0);
+}
+
 static void handle_key(byte key) {
-    static const byte actions[] = {'n', 'o', KB_F2, 's', 'x', 'q', 'a', 'd', KB_DELETE,
+    static const byte actions[] = {'n', 'o', KB_F2, 'a', 'x', 'q', KB_INSERT, 'd', KB_DELETE,
                                    '[', ']', ' ', KB_F1};
     byte old_selection, old_first, old_field;
     if (playing) {
         stop_preview();
-        footer();
+        preview_status();
         if (key == ' ' || key == KB_ESC) return;
     }
     if (mode == MENU) { handle_menu(key); return; }
@@ -847,8 +764,7 @@ static void handle_key(byte key) {
     old_field = field;
     switch (key) {
     case KB_F10:
-        mode = MENU;
-        open_menu();
+        open_menu(0);
         return;
     case '\n': edit_cell(); return;
     case KB_UP_ARROW: if (selection) select_row(selection - 1); break;
@@ -863,15 +779,66 @@ static void handle_key(byte key) {
         break;
     default: return;
     }
-    if (selection != old_selection) {
-        update_highlight();
-        if (first != old_first) table_rows();
-        else {
-            table_row(old_selection);
-            table_row(selection);
+    repaint_selection(old_selection, old_first, old_field);
+}
+
+static void click_editor(word x, word y) {
+    byte tab = zui_dropdown_tab_at(&menu, x, y);
+    if (tab != ZUI_MENU_CLOSED) open_menu(tab);
+    else if (zui_hit(play_button, x, y)) command(PLAY);
+    else if (x >= 295 && x < 313 && y >= 82 && y < 96 && first)
+        handle_key(KB_PG_UP);
+    else if (x >= 295 && x < 313 && y >= 160 && y < 172 && first + TABLE_ROWS < effect.count)
+        handle_key(KB_PG_DOWN);
+    else if (x >= 7 && x < 313 && y >= 95 && y < 95 + TABLE_ROWS * 10) {
+        byte row = first + (y - 95) / 10;
+        byte col = x >= columns[FRAMES] - 4 ? FRAMES :
+                   x >= columns[TO] - 4 ? TO : x >= columns[FROM] - 4 ? FROM : WAVE;
+        if (row < effect.count) {
+            byte previous = selection, previous_field = field;
+            if (row == selection && col == field) edit_cell();
+            else {
+                selection = row;
+                field = col;
+                repaint_selection(previous, first, previous_field);
+            }
         }
-    } else if (field != old_field) table_row(selection);
-    set_status(0);
+    }
+}
+
+static void mouse_poll(void) {
+    byte previous = mouse.buttons;
+    word x, y;
+    if (!zui_mouse_poll(&mouse)) return;
+    x = mouse.x;
+    y = mouse.y;
+    if ((mouse.buttons & MOUSE_BTN_LEFT) && !(previous & MOUSE_BTN_LEFT)) {
+        if (playing) {
+            stop_preview();
+            preview_status();
+            if (zui_hit(play_button, x, y)) goto pointer;
+        }
+        switch (mode) {
+        case MENU: menu_result(zui_dropdown_click(&menu, &dropdown, x, y)); break;
+        case EDIT: click_editor(x, y); break;
+        case PRESETS:
+            if (x >= 34 && x < 284 && y >= 75 && y < 120 && (y - 75) % 15 < 13) {
+                preset = (y - 75) / 15;
+                handle_modal('\n');
+            } else if (zui_hit(dialog_cancel, x, y)) handle_modal(KB_ESC);
+            break;
+        default:
+            if (zui_hit(dialog_cancel, x, y)) handle_modal(KB_ESC);
+            else if (mode != HELP && zui_hit(dialog_ok, x, y))
+                handle_modal(mode == OVERWRITE || mode == DISCARD ? 'y' : '\n');
+            break;
+        }
+    }
+pointer:
+    if (running) {
+        if (input_repaint == INPUT_NEW) repaint_input();
+        zui_mouse_show(&mouse);
+    }
 }
 
 static byte normalized_key(byte key) {
@@ -890,6 +857,14 @@ static void keyboard_event(byte raw) {
         byte mask = raw == KB_LEFT_SHIFT ? 1 : 2;
         if (released) path_shift &= ~mask;
         else if (mode == PATH) path_shift |= mask;
+        released = 0;
+        return;
+    }
+
+    if (raw == KB_LEFT_CTRL || raw == KB_RIGHT_CTRL) {
+        byte mask = raw == KB_LEFT_CTRL ? 1 : 2;
+        if (released) ctrl &= ~mask;
+        else ctrl |= mask;
         released = 0;
         return;
     }
@@ -918,6 +893,8 @@ static void keyboard_event(byte raw) {
         if (path_shift && key == ';') key = ':';
         if (path_shift && key == '-') key = '_';
     }
+    if (ctrl) return;
+    zui_mouse_hide(&mouse);
     handle_key(key);
 }
 
@@ -941,12 +918,15 @@ static void poll_keyboard(void) {
         else if (blank && !previous_blank) ++quiet_frames;
         previous_blank = blank;
         if (quiet_frames < 2) return;
+        byte show = mouse.visible;
+        zui_mouse_hide(&mouse);
         if (input_submit) {
             input_submit = 0;
             if (mode == PATH) path_accept();
             else accept_number();
         }
         repaint_input();
+        if (show && running) zui_mouse_show(&mouse);
     }
 }
 
@@ -956,6 +936,7 @@ int main(int argc, char **argv) {
         ioctl(DEV_STDIN, KB_CMD_SET_MODE, (void *)KB_MODE_COOKED);
         return 1;
     }
+    zui_mouse_open(&mouse, &editor_ui, cursor_transfer);
     audio_ready = sound_init_hardware() == 0;
     if (audio_ready) sfx_init(VOICE3, VOL_75);
     load_preset();
@@ -969,10 +950,18 @@ int main(int argc, char **argv) {
         if (playing) {
             video_next_frame();
             sfx_tick();
-            if (!sfx_active()) { playing = 0; footer(); }
+            if (!sfx_active()) {
+                byte show = mouse.visible;
+                zui_mouse_hide(&mouse);
+                playing = 0;
+                preview_status();
+                if (show) zui_mouse_show(&mouse);
+            }
         }
         poll_keyboard();
+        if (running) mouse_poll();
     }
+    zui_mouse_close(&mouse);
     if (audio_ready) { stop_preview(); sound_deinit(); }
     ioctl(DEV_STDIN, KB_CMD_SET_MODE, (void *)KB_MODE_COOKED);
     video_stop();

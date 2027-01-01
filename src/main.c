@@ -1,6 +1,7 @@
 #include "effect.h"
 #include "files.h"
 #include "video.h"
+#include "zeal_ui_keyboard.h"
 #include "zeal_ui_mouse.h"
 #include <string.h>
 #include <zos_errors.h>
@@ -40,7 +41,7 @@ static const zui_rect dialog_area = {22, 54, 276, 94};
 static const zui_rect dialog_ok = {34, 129, 84, 12}, dialog_cancel = {194, 129, 88, 12};
 static const zui_rect play_button = {8, 187, 70, 13};
 static byte input_repaint, input_submit;
-static byte path_shift, ctrl, caps_lock;
+static zui_keyboard keyboard;
 static const char *input_error, *shown_input_error;
 static zui_text_dialog input_dialog;
 static zui_form_state form_state;
@@ -451,7 +452,6 @@ static void begin_input(void) {
     input_error = shown_input_error = 0;
     input_repaint = INPUT_NEW;
     input_submit = 0;
-    path_shift = 0;
 }
 
 static void input_changed(void) {
@@ -841,59 +841,29 @@ pointer:
     }
 }
 
-static byte normalized_key(byte key) {
-    if (key == KB_NUMPAD_ENTER) return '\n';
-    if (key == KB_NUMPAD_DOT) return mode == PATH ? '.' : KB_DELETE;
-    if ((mode == NUMBER || mode == PATH) && key >= KB_NUMPAD_0 && key <= KB_NUMPAD_9)
-        return '0' + key - KB_NUMPAD_0;
-    return key;
-}
-
 static void keyboard_event(byte raw) {
-    static byte released, down[256];
-    byte identity, key, repeat;
-    if (raw == KB_RELEASED) { released = 1; return; }
-    if (raw == KB_LEFT_SHIFT || raw == KB_RIGHT_SHIFT) {
-        byte mask = raw == KB_LEFT_SHIFT ? 1 : 2;
-        if (released) path_shift &= ~mask;
-        else if (mode == PATH) path_shift |= mask;
-        released = 0;
-        return;
-    }
+    static byte down[256];
+    byte key = zui_keyboard_feed(&keyboard, raw);
+    if (!key) return;
 
-    if (raw == KB_LEFT_CTRL || raw == KB_RIGHT_CTRL) {
-        byte mask = raw == KB_LEFT_CTRL ? 1 : 2;
-        if (released) ctrl &= ~mask;
-        else ctrl |= mask;
-        released = 0;
-        return;
-    }
-
-    /* Keep release tracking independent of the current dialog and its key mapping. */
-    identity = raw;
-    if (raw == KB_NUMPAD_ENTER) identity = '\n';
-    if (raw == KB_NUMPAD_DOT) identity = KB_DELETE;
-    if (released) {
+    /* Release tracking uses the same identity in every mode. */
+    byte identity = key == KB_NUMPAD_DOT ? KB_DELETE : key;
+    if (keyboard.released) {
         down[identity] = 0;
-        released = 0;
         return;
     }
 
-    key = normalized_key(raw);
-    repeat = (mode == PATH || mode == NUMBER) ? key == '\b' :
-             (key >= KB_UP_ARROW && key <= KB_RIGHT_ARROW);
+    byte repeat = (mode == PATH || mode == NUMBER) ? key == '\b' :
+                  (key >= KB_UP_ARROW && key <= KB_RIGHT_ARROW);
     if (down[identity] && !repeat) return;
     down[identity] = 1;
-    if (key == KB_CAPS_LOCK) {
-        caps_lock ^= 1;
-        return;
-    }
-    if (mode == PATH) {
-        if (key >= 'a' && key <= 'z' && (!!path_shift != caps_lock)) key -= 'a' - 'A';
-        if (path_shift && key == ';') key = ':';
-        if (path_shift && key == '-') key = '_';
-    }
-    if (ctrl) return;
+    if (keyboard.modifiers & ZUI_KEY_CTRL) return;
+
+    if (mode == PATH && key >= ' ') {
+        byte typed = zui_keyboard_text(&keyboard, key);
+        if (typed) key = typed;
+    } else if (key == KB_NUMPAD_DOT) key = KB_DELETE;
+    else if (mode == NUMBER) key = zui_keyboard_keypad(key);
     zui_mouse_hide(&mouse);
     handle_key(key);
 }
